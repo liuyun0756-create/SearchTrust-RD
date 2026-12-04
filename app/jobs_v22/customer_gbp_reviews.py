@@ -10,6 +10,7 @@ import httpx
 from app.integrations.serpapi import (
     SerpApiHttpError, SerpApiInvalidResponse, SerpApiKeysUnavailable, SerpApiTransportError,
 )
+from app.jobs_v22.errors import DeterministicJobError
 from app.jobs_v22.cost_ledger import CostLimitExceeded
 from app.jobs_v22.customer_public_gbp_stage import SerpApiCustomerPublicGbpProvider
 from app.jobs_v22.digest import canonical_json_bytes, request_digest
@@ -191,7 +192,12 @@ class CustomerGbpReviewsStage:
             stop = "branch_unavailable"
         except (CostLimitExceeded, _DetailAttemptExhausted):
             stop = "budget"
-        except (SerpApiHttpError, SerpApiInvalidResponse, SerpApiKeysUnavailable, SerpApiTransportError,
+        except SerpApiKeysUnavailable:
+            raise DeterministicJobError(
+                "V22_SERP_PROVIDER_KEYS_UNAVAILABLE",
+                "Customer reviews could not be collected because all search credentials were unavailable.",
+            ) from None
+        except (SerpApiHttpError, SerpApiInvalidResponse, SerpApiTransportError,
                 httpx.HTTPError, TimeoutError, ValueError, TypeError):
             stop = "provider_failure"
 

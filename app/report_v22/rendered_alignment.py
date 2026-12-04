@@ -36,7 +36,7 @@ def validate_rendered_binding(source, inputs):
             require(deep.response_bytes == len(raw) and deep.content_checksum == 'sha256:' + hashlib.sha256(raw).hexdigest())
 
 
-def rendered_candidates(source, *, limits, phone, address, country):
+def rendered_candidates(source, *, limits, phone, address, country, schema_vocab=False):
     """Return independently bound candidates, with exact HTML-origin replay."""
     budget = ParseBudget(limits)
     scope = SiteScope.from_root(str(source.payload.root_url))
@@ -48,7 +48,8 @@ def rendered_candidates(source, *, limits, phone, address, country):
             continue
         try:
             tree = parse_html(deep.html, f'/payload/pages/{index}/deep_snapshot/html', budget)
-            structured, diagnostics, documents = jsonld_candidates(tree, page.url, deep.final_url, scope)
+            structured, diagnostics, documents = jsonld_candidates(
+                tree, page.url, deep.final_url, scope, schema_vocab=schema_vocab)
             dom, dom_notes = dom_candidates(tree, text_patterns=True, gbp_phone=phone, gbp_address=address, country=country)
             drafts = [d for d in [*structured, *dom] if d.field in {'phone', 'address', 'opening_hours'}]
             if len(drafts) > limits.max_candidates_per_page:
@@ -75,7 +76,7 @@ def rendered_candidates(source, *, limits, phone, address, country):
             [traces[k] for k in sorted(traces)], sorted(set(notes)))
 
 
-def supplement_alignment(extra, *, facts, request, evidence):
+def supplement_alignment(extra, *, facts, request, evidence, schema_vocab=False):
     inputs = request.evidence_input
     rendered = next((s for s in inputs.sources if s.kind == 'rendered'), None)
     gbp = next((s for s in inputs.sources if s.kind == 'public_gbp'), None)
@@ -93,7 +94,8 @@ def supplement_alignment(extra, *, facts, request, evidence):
     if country is None:
         return extra
     candidates, items, traces, notes = rendered_candidates(rendered, limits=request.site_business_limits,
-                                                          phone=phone, address=address, country=country)
+                                                          phone=phone, address=address, country=country,
+                                                          schema_vocab=schema_vocab)
     updated = []
     for field in extra.alignment.fields:
         # Reviewed static missing states are exposed as not_checked. They never

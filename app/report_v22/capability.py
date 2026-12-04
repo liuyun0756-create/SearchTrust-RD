@@ -123,13 +123,16 @@ from app.report_v22.customer_review_sample import (
     REPORT_SCHEMA as REVIEWS_REPORT, RULESET as REVIEWS_RULESET, SNAPSHOT_SCHEMA as REVIEWS_SNAPSHOT,
 )
 from app.report_v22.identity_inheritance_contract import (
-    BASE_VERSIONS, MANIFEST_SCHEMA as INHERITED_MANIFEST, REPORT_SCHEMA as INHERITED_REPORT,
+    BASE_VERSIONS, BaseRuleset, MANIFEST_SCHEMA as INHERITED_MANIFEST, REPORT_SCHEMA as INHERITED_REPORT,
     RULESET as INHERITED_RULESET, IdentityInheritance,
+)
+from app.report_v22.customer_report_version import (
+    RULESET as CUSTOMER_REPORT_RULESET, MANIFEST_SCHEMA as CUSTOMER_REPORT_MANIFEST, REPORT_SCHEMA as CUSTOMER_REPORT,
 )
 
 
 class AnalysisInputManifest(StrictModel):
-    schema_version: Literal["v22_analysis_input_v1", "v22_analysis_input_v2", "v22_analysis_input_v3", "v22_analysis_input_v4", "v22_analysis_input_v5", "v22_analysis_input_v6", "v22_analysis_input_v7", "v22_analysis_input_v8", "v22_analysis_input_v10", "v22_analysis_input_v11", "v22_analysis_input_v12"]
+    schema_version: Literal["v22_analysis_input_v1", "v22_analysis_input_v2", "v22_analysis_input_v3", "v22_analysis_input_v4", "v22_analysis_input_v5", "v22_analysis_input_v6", "v22_analysis_input_v7", "v22_analysis_input_v8", "v22_analysis_input_v10", "v22_analysis_input_v11", "v22_analysis_input_v12", "v22_analysis_input_v13"]
     id: UUID
     job_id: UUID
     user_id: UUID
@@ -152,20 +155,32 @@ class AnalysisInputManifest(StrictModel):
     base_report_ref: ReportReference | None = None
 
     identity_inheritance: IdentityInheritance | None = None
+    customer_report_base_ruleset: BaseRuleset | None = None
 
     @property
     def content_ruleset(self):
+        if self.customer_report_base_ruleset is not None:
+            return self.customer_report_base_ruleset
         return self.identity_inheritance.base_ruleset if self.identity_inheritance else self.ruleset_version
 
     @property
     def content_schema(self):
-        return BASE_VERSIONS[self.content_ruleset][0] if self.identity_inheritance else self.schema_version
+        return BASE_VERSIONS[self.content_ruleset][0] if self.identity_inheritance or self.customer_report_base_ruleset else self.schema_version
+
+    @property
+    def has_customer_reviews(self):
+        return self.ruleset_version == REVIEWS_RULESET or (
+            self.ruleset_version == CUSTOMER_REPORT_RULESET
+            and any(source.source_kind == "public_gbp" and source.schema_version == REVIEWS_SNAPSHOT for source in self.snapshots)
+        )
 
     @model_serializer(mode="wrap")
     def preserve_historical_manifest(self, handler):
         result = handler(self)
         if self.identity_inheritance is None:
             result.pop("identity_inheritance", None)
+        if self.customer_report_base_ruleset is None:
+            result.pop("customer_report_base_ruleset", None)
         if self.execution_type is None:
             result.pop("execution_type", None)
             result.pop("base_report_ref", None)
@@ -180,15 +195,23 @@ class AnalysisInputManifest(StrictModel):
     def validate_binding(self):
         inherits = self.identity_inheritance is not None
         versions = {INHERITED_RULESET: INHERITED_MANIFEST, REVIEWS_RULESET: REVIEWS_MANIFEST}
-        if (inherits != (self.ruleset_version in versions)
+        customer_report = self.ruleset_version == CUSTOMER_REPORT_RULESET
+        if (customer_report != (self.schema_version == CUSTOMER_REPORT_MANIFEST)
+                or customer_report != (self.customer_report_base_ruleset is not None)
+                or not customer_report and "customer_report_base_ruleset" in self.model_fields_set
+                or customer_report and self.customer_report_base_ruleset not in REVIEWS_BASE_RULESETS
+                or customer_report and inherits and self.identity_inheritance.base_ruleset != self.customer_report_base_ruleset):
+            raise ValueError("customer report manifest and ruleset mismatch")
+        if not customer_report and (inherits != (self.ruleset_version in versions)
                 or inherits != (self.schema_version in versions.values())
                 or inherits and self.schema_version != versions[self.ruleset_version]):
             raise ValueError("identity inheritance manifest and ruleset mismatch")
-        if self.ruleset_version == REVIEWS_RULESET and (
-                self.identity_inheritance.branch != "retained" or self.content_ruleset not in REVIEWS_BASE_RULESETS):
+        if self.has_customer_reviews and (
+                not inherits or self.identity_inheritance.branch != "retained"
+                or self.content_ruleset not in REVIEWS_BASE_RULESETS):
             raise ValueError("customer review sampling requires a retained GBP branch")
         if (inherits and (self.mode != "acquisition"
-                         or self.execution_type is not None and self.ruleset_version != REVIEWS_RULESET
+                         or self.execution_type is not None and not (self.has_customer_reviews or customer_report)
                          or instant(self.identity_inheritance.confirmed_at) > instant(self.evaluated_at))
                 or not inherits and "identity_inheritance" in self.model_fields_set):
             raise ValueError("identity inheritance provenance mismatch")
@@ -250,7 +273,7 @@ class AnalysisInputManifest(StrictModel):
             raise ValueError("rendered source requires a versioned manifest")
         if not required <= set(kinds) or (self.mode == "acquisition" and set(kinds) != required):
             raise ValueError("required sources missing or private acquisition source")
-        if (self.ruleset_version == REVIEWS_RULESET) != any(
+        if self.has_customer_reviews != any(
             source.source_kind == "public_gbp" and source.schema_version == REVIEWS_SNAPSHOT for source in self.snapshots
         ):
             raise ValueError("customer review snapshot requires v22 and conversely")
@@ -452,12 +475,27 @@ class ContactCheck(StrictModel):
     compared_components: list[Label] = Field(max_length=20)
     omitted_components: list[Label] = Field(max_length=20)
     evidence_ids: list[Label] = Field(max_length=500)
+    not_checked_reason: Literal[
+        "source_missing", "source_ineligible", "identity_unresolved", "site_content_not_checked",
+        "comparison_time_gap", "comparator_unsupported", "operating_model_unresolved",
+        "operating_location_unresolved", "public_profile_field_not_readable", "field_not_observed",
+        "hours_not_comparable", "conflicting_hours_sources",
+    ] | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_reason(self, handler):
+        result = handler(self)
+        if self.not_checked_reason is None:
+            result.pop("not_checked_reason", None)
+        return result
 
     @model_validator(mode="after")
     def unique_references(self):
         for items in (self.compared_components, self.omitted_components, self.evidence_ids):
             if len(items) != len(set(items)):
                 raise ValueError("duplicate contact check component or reference")
+        if "not_checked_reason" in self.model_fields_set and (self.status != "not_checked" or self.not_checked_reason is None):
+            raise ValueError("contact reason requires an unchecked field")
         return self
 
 
@@ -470,6 +508,11 @@ def inheritance_schema(schema):
             "schema_version": {"enum": [INHERITED_REPORT, REVIEWS_REPORT]},
             "input_manifest": {"type": "object", "required": ["identity_inheritance"], "properties": {
                 "identity_inheritance": {"type": "object", "properties": {"base_ruleset": {"enum": allowed}}},
+            }},
+        }}, {"properties": {
+            "schema_version": {"const": CUSTOMER_REPORT},
+            "input_manifest": {"type": "object", "required": ["customer_report_base_ruleset"], "properties": {
+                "customer_report_base_ruleset": {"enum": allowed},
             }},
         }}]}
     delivery_blocks = schema["allOf"][-2:]
@@ -486,6 +529,15 @@ def inheritance_schema(schema):
             block["if"]["properties"]["schema_version"]["enum"].append(report)
         schema["if"]["properties"]["schema_version"]["enum"].append(report)
         schema["then"]["if"]["properties"]["input_manifest"]["properties"]["ruleset_version"]["enum"].append(ruleset)
+    for block in delivery_blocks:
+        block["if"]["properties"]["schema_version"]["enum"].append(CUSTOMER_REPORT)
+    schema["if"]["properties"]["schema_version"]["enum"].append(CUSTOMER_REPORT)
+    schema["then"]["if"]["properties"]["input_manifest"]["properties"]["ruleset_version"]["enum"].append(CUSTOMER_REPORT_RULESET)
+    schema["allOf"].append({"if": {"properties": {"schema_version": {"const": CUSTOMER_REPORT}}},
+        "then": {"properties": {"input_manifest": {"type": "object", "required": ["customer_report_base_ruleset"],
+            "properties": {"customer_report_base_ruleset": {"type": "string"},
+                           "ruleset_version": {"const": CUSTOMER_REPORT_RULESET},
+                           "schema_version": {"const": CUSTOMER_REPORT_MANIFEST}}}}}})
     return schema
 
 
@@ -528,7 +580,7 @@ class CapabilityReport(StrictModel):
             "type": "object", "not": {"anyOf": [{"properties": {name: {}}, "required": [name]} for name in ("kind", "status", "coverage")]}
         }}}}
     }))
-    schema_version: Literal["2.2.2", "2.2.4", "2.2.5", "2.2.6", "2.2.7", "2.2.8", "2.2.9", "2.2.10", "2.2.11", "2.2.12", "2.2.13", "2.2.15", "2.2.16", "2.2.17"]
+    schema_version: Literal["2.2.2", "2.2.4", "2.2.5", "2.2.6", "2.2.7", "2.2.8", "2.2.9", "2.2.10", "2.2.11", "2.2.12", "2.2.13", "2.2.15", "2.2.16", "2.2.17", "2.2.18"]
     id: UUID
     report_type: Literal["prospect", "verified_execution"]
     version: int = Field(ge=1)
@@ -581,11 +633,14 @@ class CapabilityReport(StrictModel):
     def validate_references(self):
         manifest = self.input_manifest
         inherits = manifest.identity_inheritance is not None
-        reviews = manifest.ruleset_version == REVIEWS_RULESET
-        if (inherits != (self.schema_version in {INHERITED_REPORT, REVIEWS_REPORT})
+        reviews = manifest.has_customer_reviews
+        customer_report = manifest.ruleset_version == CUSTOMER_REPORT_RULESET
+        if customer_report != (self.schema_version == CUSTOMER_REPORT):
+            raise ValueError("customer report version mismatch")
+        if not customer_report and (inherits != (self.schema_version in {INHERITED_REPORT, REVIEWS_REPORT})
                 or (self.schema_version == REVIEWS_REPORT) != reviews):
             raise ValueError("identity inheritance report version mismatch")
-        report_schema = BASE_VERSIONS[manifest.content_ruleset][1] if inherits else self.schema_version
+        report_schema = BASE_VERSIONS[manifest.content_ruleset][1] if inherits or customer_report else self.schema_version
         advice_version = manifest.content_ruleset == "v22_capability_public_v20"
         if advice_version != (report_schema == "2.2.15") or advice_version != (self.action_advice is not None):
             raise ValueError("action advice requires v20 / 2.2.15")
@@ -693,6 +748,13 @@ class CapabilityReport(StrictModel):
         if has_checks != (self.contact_checks is not None) or (not has_checks and "contact_checks" in self.model_fields_set):
             raise ValueError("contact checks require public v8")
         checks = self.contact_checks or []
+        if any(("not_checked_reason" in check.model_fields_set) != (customer_report and check.status == "not_checked")
+               for check in checks):
+            raise ValueError("contact reason requires customer report and unchecked status")
+        if not customer_report and self.keyword_visibility and any(
+                "unread_results_at_least" in position.model_fields_set
+                for row in self.keyword_visibility.rows for position in (row.maps, row.local_pack, row.organic)):
+            raise ValueError("record read limits require customer report")
         if manifest.content_ruleset not in {"v22_capability_public_v11", "v22_capability_public_v12", "v22_capability_public_v13", "v22_capability_public_v14", "v22_capability_public_v15", "v22_capability_public_v16", "v22_capability_public_v17", "v22_capability_public_v18", "v22_capability_public_v20"} and (len(checks)>4 or any(c.field=="opening_hours" for c in checks)):
             raise ValueError("hours require v11")
         if len({c.field for c in checks}) != len(checks):
@@ -902,7 +964,7 @@ class DeliveryRevision(StrictModel):
         report = CapabilityReport.model_validate(report)
         manifest = report.input_manifest
         v3 = self.schema_version == "v22_delivery_revision_v3"
-        if v3 != (report.schema_version in {"2.2.7", "2.2.8", "2.2.9", "2.2.10", "2.2.11", "2.2.12", "2.2.13", "2.2.15", INHERITED_REPORT, REVIEWS_REPORT}):
+        if v3 != (report.schema_version in {"2.2.7", "2.2.8", "2.2.9", "2.2.10", "2.2.11", "2.2.12", "2.2.13", "2.2.15", INHERITED_REPORT, REVIEWS_REPORT, CUSTOMER_REPORT}):
             raise ValueError("v12 report requires revision v3")
         if self.schema_version == "v22_delivery_revision_v2" and report.schema_version not in {"2.2.5", "2.2.6"}:
             raise ValueError("visibility edits require labelled findings")

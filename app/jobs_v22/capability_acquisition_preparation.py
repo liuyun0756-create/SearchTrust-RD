@@ -93,7 +93,7 @@ class CapabilityAcquisitionPreparer:
     The existing collector is reused via collect_sources, never execute: this
     phase must not generate, persist or charge for a legacy report first.
     """
-    def __init__(self, *, repository, collector, discovery_verifier, clock=None, render_stage=None, target_keywords_enabled=False, gbp_comparison_enabled=False, landing_page_comparison_enabled=False, comparison_reasons_enabled=False, local_entity_coverage_enabled=False, action_example_copy_enabled=False, customer_reviews_stage=None):
+    def __init__(self, *, repository, collector, discovery_verifier, clock=None, render_stage=None, target_keywords_enabled=False, gbp_comparison_enabled=False, landing_page_comparison_enabled=False, comparison_reasons_enabled=False, local_entity_coverage_enabled=False, action_example_copy_enabled=False, customer_reviews_stage=None, customer_report_enabled=False):
         self.target_keywords_enabled = target_keywords_enabled
         self.gbp_comparison_enabled = gbp_comparison_enabled
         self.landing_page_comparison_enabled = landing_page_comparison_enabled
@@ -101,6 +101,7 @@ class CapabilityAcquisitionPreparer:
         self.local_entity_coverage_enabled = local_entity_coverage_enabled
         self.action_example_copy_enabled = action_example_copy_enabled
         self.customer_reviews_stage = customer_reviews_stage
+        self.customer_report_enabled = customer_report_enabled
         self.repository = repository
         self.collector = collector
         self.render_stage = render_stage
@@ -198,6 +199,10 @@ class CapabilityAcquisitionPreparer:
                     cost_ledger=cost_ledger, deadline_at=deadline)
                 if sample is not None and sample.completed_at < deadline:
                     manifest, value = bind_customer_review_sample(manifest, value, sample)
+        if self.customer_report_enabled:
+            from app.report_v22.customer_report_version import promote_public_manifest
+
+            manifest = promote_public_manifest(manifest)
         # Do not compensate on a timeout: SQL may have committed. The next begin
         # recovers its dispatch; the database deadline handles genuine orphans.
         await self.repository.prepare(manifest=manifest, request=value, run_generation=receipt.run_generation)

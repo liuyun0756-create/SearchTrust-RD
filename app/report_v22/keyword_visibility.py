@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_serializer, model_validator
 
 from app.jobs_v22.digest import canonical_json_bytes, verified_request_digest
 from app.report_v22.models import StrictModel
@@ -20,9 +20,19 @@ class KeywordPosition(StrictModel):
     checked_count: int = Field(ge=0, le=20)
     record_ids: list[str] = Field(max_length=20)
     evidence_paths: list[str] = Field(max_length=100)
+    unread_results_at_least: int | None = Field(default=None, ge=1, le=20)
+
+    @model_serializer(mode="wrap")
+    def omit_absent_limit(self, handler):
+        result = handler(self)
+        if self.unread_results_at_least is None:
+            result.pop("unread_results_at_least", None)
+        return result
 
     @model_validator(mode="after")
     def coherent(self):
+        if "unread_results_at_least" in self.model_fields_set and self.unread_results_at_least is None:
+            raise ValueError("an unread-results limit must have a count")
         if (self.status == "observed") != (self.position is not None and self.rank_source is not None):
             raise ValueError("position must be an observed saved value")
         if self.status != "observed" and (self.position is not None or self.rank_source is not None or self.record_ids):
@@ -174,7 +184,7 @@ def _branch_match(record, keys):
     return None
 
 
-def build_keyword_visibility(request):
+def build_keyword_visibility(request, *, record_read_limits=False):
     """Read only bound normalized first-page records, never observation prose."""
     from app.report_v22.evidence_bindings import host
     from app.report_v22.search_relevance import organic_scope_supported
@@ -194,6 +204,7 @@ def build_keyword_visibility(request):
             selected = [(i,r) for i,r in enumerate(run.results) if r.result_type == channel] if run else []
             reason = "source_unavailable"
             status, position, basis, matched = "not_checked", None, None, []
+            parse_limit = {}
             if run:
                 if getattr(run, call_name).status != "succeeded": reason = "request_failed"
                 elif not selected: reason = "section_unavailable"
@@ -202,6 +213,15 @@ def build_keyword_visibility(request):
                 else:
                     decisions = [(i,r,(host(r.url)==host(ctx.site_url) if r.url is not None else None)
                         if channel == "organic" else _branch_match(r,profile) if profile else None) for i,r in selected]
+                    if record_read_limits:
+                        unread = sum(
+                            match is not True and r.url is None
+                            for _,r,match in decisions if channel in {"organic", "local_pack"}
+                        )
+                        skipped = f"SERP_{channel.upper()}_RESULT_SKIPPED" in run.limitations
+                        count = max(unread, int(skipped))
+                        if count:
+                            parse_limit["unread_results_at_least"] = min(count, 20)
                     hits = [(i,r) for i,r,match in decisions if match is True]
                     if hits:
                         if len({r.rank_source for _,r in hits}) > 1: reason = "rank_basis_mismatch"
@@ -222,7 +242,8 @@ def build_keyword_visibility(request):
             for i,_ in matched:
                 paths.extend(f"{prefix}/results/{i}/{field}" for field in ("position", "rank_source"))
             channels[channel] = KeywordPosition(status=status, position=position, rank_source=basis, reason=reason,
-                checked_count=len(selected), record_ids=[r.record_id for _,r in matched], evidence_paths=list(dict.fromkeys(paths)))
+                checked_count=len(selected), record_ids=[r.record_id for _,r in matched],
+                evidence_paths=list(dict.fromkeys(paths)), **parse_limit)
         rows.append(KeywordRow(query=query, **channels))
     return KeywordVisibility(rows=rows, local_pack=assessment(rows,"local_pack"), organic=assessment(rows,"organic"),
         sample=KeywordSample(snapshot_id=source.binding.snapshot_id if source else None,

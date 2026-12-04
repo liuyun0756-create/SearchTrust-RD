@@ -7,6 +7,7 @@ All values can be overridden with environment variables or a .env file.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated
 
@@ -52,6 +53,7 @@ class Settings(BaseSettings):
         description="Tertiary SerpAPI key used after the primary and secondary keys are unavailable",
     )
     SERPAPI_BASE_URL: str = "https://serpapi.com/search"
+    V22_SERPAPI_QUOTA_BUFFER_MULTIPLIER: Decimal = Field(default=Decimal("1.5"), ge=1, le=5)
     SERPAPI_LOCATIONS_URL: str = "https://serpapi.com/locations.json"
     # v13 identity discovery only; never enables the legacy preflight path.
     V22_IDENTITY_GBP_INCREMENTAL_ENABLED: bool = False

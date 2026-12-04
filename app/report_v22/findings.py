@@ -197,6 +197,8 @@ def _merge_alignment_evidence(inputs, evidence, extra, maximum, *, reviewed_evid
 
 
 def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=False, reviewed_evidence=False, rendered_pages=False, resource_limits=False, sampling_quality=False, opening_hours=False, identity_v2=False, observed_positions=False, ruleset_version=None) -> PublicFindingsResult:
+    from app.report_v22.customer_report_version import RULESET as CUSTOMER_REPORT_RULESET
+    customer_report = ruleset_version == CUSTOMER_REPORT_RULESET
     alignment_enabled = False
     try:
         reject_nonfinite(value)
@@ -225,7 +227,7 @@ def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=Fa
         hours_observations = {}
         if opening_hours:
             from app.report_v22.opening_hours import inspect_hours, observations
-            hours = inspect_hours(request)
+            hours = inspect_hours(request, schema_vocab=customer_report)
             for source in inputs.sources:
                 if source.kind in {"site", "public_gbp"}:
                     rows = hours["site_candidates" if source.kind == "site" else "gbp_candidates"]
@@ -279,7 +281,8 @@ def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=Fa
             )
             if rendered_pages:
                 from app.report_v22.rendered_alignment import supplement_alignment
-                extra = supplement_alignment(extra, facts=facts, request=request, evidence=evidence)
+                extra = supplement_alignment(extra, facts=facts, request=request, evidence=evidence,
+                                             schema_vocab=customer_report)
             alignment = extra.alignment
             evidence = _merge_alignment_evidence(
                 inputs,
@@ -303,7 +306,11 @@ def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=Fa
             raise FindingsError("LIMIT_EXCEEDED")
         from app.report_v22 import market_observations
         observations = market_observations.evaluate(view) if observed_positions else ()
-        for proposed in chain(site_findings.evaluate(view, **({"sampling_quality": True} if sampling_quality else {})), market, competitor_findings.evaluate(view), gbp, hours_outcomes, observations):
+        site_options = {"sampling_quality": True} if sampling_quality else {}
+        if customer_report:
+            site_options["exclude_system_pages"] = True
+        for proposed in chain(site_findings.evaluate(view, **site_options),
+                              market, competitor_findings.evaluate(view), gbp, hours_outcomes, observations):
             outcome = RuleOutcome.model_validate(proposed.model_dump(mode="python"))
             _validate_outcome(view, outcome, alignment, reviewed_evidence=reviewed_evidence)
             if outcome.finding:

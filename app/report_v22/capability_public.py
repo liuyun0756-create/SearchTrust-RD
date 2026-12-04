@@ -11,6 +11,7 @@ from app.report_v22.action_advice import RULESET as ACTION_ADVICE_RULESET, build
 from app.report_v22.action_models import PublicActionPlanInput
 from app.report_v22.actions import select_public_action_skeletons
 from app.report_v22.customer_review_sample import RULESET as REVIEWS_RULESET, REPORT_SCHEMA as REVIEWS_REPORT
+from app.report_v22.customer_report_version import RULESET as CUSTOMER_REPORT_RULESET, REPORT_SCHEMA as CUSTOMER_REPORT
 from app.report_v22.capability import AnalysisInputManifest, CapabilityReport, instant
 from app.report_v22.findings import build_public_findings
 from app.report_v22.findings_models import PublicFindingsInput
@@ -90,7 +91,8 @@ def _bound_public_sources(manifest, value):
         confirmation = request.business_identity.operating_model.confirmation_ref
         visit = request.business_identity.operating_location.confirmation_ref
         inherited = manifest.identity_inheritance
-        review_reassessment = manifest.ruleset_version == REVIEWS_RULESET and manifest.execution_type == "public_reassessment"
+        review_reassessment = (manifest.has_customer_reviews or manifest.ruleset_version == CUSTOMER_REPORT_RULESET
+                               ) and manifest.execution_type == "public_reassessment"
         if review_reassessment:
             if (confirmation and (confirmation.confirmed_at != manifest.evaluated_at
                     or confirmation.confirmed_by != str(manifest.user_id)
@@ -110,7 +112,7 @@ def _bound_public_sources(manifest, value):
         expected = auto.model_copy(update={"value": confirmation.value, "state": "resolved", "source": "explicit_confirmation", "confirmation_ref": confirmation}) if confirmation else auto
         if expected != request.business_identity.operating_model or (confirmation and confirmation.evidence_checksum != source_set_checksum(request)):
             raise CapabilityPublicError()
-    if manifest.ruleset_version == REVIEWS_RULESET:
+    if manifest.has_customer_reviews:
         gbp = next(source.payload for source in request.evidence_input.sources if source.kind == "public_gbp")
         if (gbp.review_sample.branch_ref != request.business_identity.selected_branch_ref
                 or gbp.review_sample.sampled_at and gbp.review_sample.sampled_at < instant(manifest.identity_inheritance.confirmed_at)):
@@ -176,6 +178,7 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
     try:
         manifest = AnalysisInputManifest.model_validate_json(canonical_json_bytes(manifest))
         request = _bound_public_sources(manifest, value)
+        customer_report = manifest.ruleset_version == CUSTOMER_REPORT_RULESET
         labelled = manifest.content_ruleset in LABELLED_RULESETS
         reviewed = labelled or manifest.content_ruleset in {RENDERED_RULESET, RULESET, TITLE_RULESET, REVIEWED_RULESET, "v22_capability_service_v4"}
         resource_limits = manifest.content_ruleset in RESOURCE_RULESETS
@@ -187,7 +190,8 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
                     **({"sampling_quality": True} if sampling_quality else {}),
                     **({"opening_hours": True} if opening_hours else {}),
                     **({"observed_positions": True} if positions else {}),
-                    **({"ruleset_version": manifest.content_ruleset} if manifest.content_ruleset in {LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET} else {}),
+                    **({"ruleset_version": CUSTOMER_REPORT_RULESET} if customer_report
+                       else {"ruleset_version": manifest.content_ruleset} if manifest.content_ruleset in {LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET} else {}),
                     **({"identity_v2": True} if manifest.content_ruleset in {IDENTITY_RULESET, KEYWORD_RULESET, GBP_COMPARISON_RULESET, LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET} else {}))
                   if resource_limits else build_public_findings(request, text_patterns=True, reviewed_evidence=True, rendered_pages=True)
                   if manifest.content_ruleset == RENDERED_RULESET or (labelled and manifest.content_schema in {"v22_analysis_input_v2", "v22_analysis_input_v3", "v22_analysis_input_v4", "v22_analysis_input_v5", "v22_analysis_input_v6", "v22_analysis_input_v7", "v22_analysis_input_v8", "v22_analysis_input_v10"})
@@ -236,10 +240,11 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
         contact_checks = None
         if manifest.content_ruleset in PUBLIC_LABELLED_RULESETS:
             from app.report_v22.capability_contact_checks import contact_checks_from_alignment
-            contact_checks = contact_checks_from_alignment(result._contact_alignment, request, original)
+            contact_checks = contact_checks_from_alignment(
+                result._contact_alignment, request, original, include_reason=customer_report)
             if opening_hours:
                 from app.report_v22.opening_hours import contact_check
-                contact_checks.append(contact_check(result._hours_alignment))
+                contact_checks.append(contact_check(result._hours_alignment, include_reason=customer_report))
             used.update(key for check in contact_checks for key in check["evidence_ids"])
         evidence = []
         for key in sorted(used):
@@ -304,14 +309,16 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
             annotate_findings(raw)
         if manifest.content_ruleset in {KEYWORD_RULESET, GBP_COMPARISON_RULESET, LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.keyword_visibility import build_keyword_visibility
-            raw["keyword_visibility"] = build_keyword_visibility(request).model_dump(mode="json")
+            raw["keyword_visibility"] = build_keyword_visibility(
+                request, record_read_limits=customer_report).model_dump(mode="json")
         if manifest.content_ruleset in {GBP_COMPARISON_RULESET, LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.gbp_comparison import build_gbp_comparison
             raw["gbp_comparison"] = build_gbp_comparison(
-                request, review_metrics=manifest.ruleset_version == REVIEWS_RULESET).model_dump(mode="json")
+                request, review_metrics=manifest.has_customer_reviews).model_dump(mode="json")
         if manifest.content_ruleset in {LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.landing_page_comparison import build_landing_comparison
-            raw["landing_page_comparison"] = build_landing_comparison(request).model_dump(mode="json")
+            raw["landing_page_comparison"] = build_landing_comparison(
+                request, percent_discounts=customer_report).model_dump(mode="json")
         if manifest.content_ruleset in {REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.comparison_reasons import build_possible_reasons
             from app.report_v22.gbp_comparison import GbpComparison
@@ -340,7 +347,10 @@ def build_public_capability_report(manifest: AnalysisInputManifest | dict, value
         finish_presentation(raw, manifest)
         if manifest.content_ruleset == ACTION_ADVICE_RULESET:
             raw["action_advice"] = build_action_advice(raw, request)
-        if manifest.identity_inheritance:
+        if manifest.ruleset_version == CUSTOMER_REPORT_RULESET:
+            raw["schema_version"] = CUSTOMER_REPORT
+            raw["title"] = f"{request.business_identity.business_name} · Local SEO report"
+        elif manifest.identity_inheritance:
             from app.report_v22.identity_inheritance_contract import REPORT_SCHEMA
             raw["schema_version"] = REVIEWS_REPORT if manifest.ruleset_version == REVIEWS_RULESET else REPORT_SCHEMA
         report = CapabilityReport.model_validate_json(canonical_json_bytes(raw))

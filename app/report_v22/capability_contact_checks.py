@@ -3,7 +3,7 @@ from app.report_v22.capability_finding_status import alignment_status
 from app.report_v22.rendered_alignment import RENDER_NOTE
 
 
-def contact_checks_from_alignment(alignment, request, evidence):
+def contact_checks_from_alignment(alignment, request, evidence, *, include_reason=False):
     if alignment is None:
         return []
     sources = {s.binding.snapshot_id: s.kind for s in request.evidence_input.sources}
@@ -23,7 +23,12 @@ def contact_checks_from_alignment(alignment, request, evidence):
             "service_areas" if field.field == "service_area" else field.field) if public else None
         result = {"exact_match": "match", "semantic_match": "match",
                   "partial_match": "partial_match", "mismatch": "mismatch"}.get(field.state, "none")
-        checks.append(dict(field=field.field, result=result, status=alignment_status(field.state,
+        check = dict(field=field.field, result=result, status=alignment_status(field.state,
             gbp_field_state=wrapper.state if wrapper else None), basis=basis,
-            compared_components=compared, omitted_components=omitted, evidence_ids=ids))
+            compared_components=compared, omitted_components=omitted, evidence_ids=ids)
+        if include_reason and check["status"] == "not_checked":
+            # For a missing alignment result the provider state, rather than the
+            # absence of a match, explains why this field could not be checked.
+            check["not_checked_reason"] = field.not_checked_reason or "public_profile_field_not_readable"
+        checks.append(check)
     return checks

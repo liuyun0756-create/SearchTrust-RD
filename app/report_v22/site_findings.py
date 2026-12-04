@@ -9,7 +9,7 @@ from app.report_v22.findings_models import RuleTarget
 from app.report_v22.public_rule_catalog import HTTP, NOINDEX, TITLE
 
 
-def evaluate(view, *, sampling_quality=False):
+def evaluate(view, *, sampling_quality=False, exclude_system_pages=False):
     if not view.available("site"):
         for rule in (HTTP, NOINDEX, TITLE):
             yield decision(view, rule, RuleTarget(kind="site"), "not_checked", view.missing_reason("site"))
@@ -19,6 +19,10 @@ def evaluate(view, *, sampling_quality=False):
     final_pages = defaultdict(list)
     missing_titles = False
     for index, page in enumerate(source.payload.pages):
+        if exclude_system_pages:
+            from app.collectors.site_page_scope import is_system_page
+            if is_system_page(page.url, page.final_url):
+                continue
         path = f"/payload/pages/{index}"
         target = RuleTarget(kind="page", snapshot_id=snapshot, urls=[page.url])
         out_of_scope = False

@@ -35,7 +35,7 @@ def _path_segments(url: str) -> list[str]:
     return [segment.casefold() for segment in urlsplit(url).path.split("/") if segment]
 
 
-def _flat_service_page(segments: list[str], text: str) -> SitePageType | None:
+def _flat_service_page(segments: list[str], text: str, *, flat_service_subjects=False) -> SitePageType | None:
     """Require corroborating URL and headline signals, not site-wide schema."""
     if len(segments) != 1:
         return None
@@ -53,6 +53,16 @@ def _flat_service_page(segments: list[str], text: str) -> SitePageType | None:
     commercial_offer = "commercial" in words and "commercial" in headline and bool(headline & actions)
     if subjects & headline and (signals or commercial_offer):
         return "service_index" if "service" in words else "service_detail"
+    if flat_service_subjects:
+        # A flat equipment slug still needs both its subject and a commercial
+        # action in the headline. One-word service verbs need trade context.
+        service_subjects = {"heater", "furnace", "toilet", "hvac", "filtration", "sewer", "drain"}
+        normalized = {"heaters": "heater", "furnaces": "furnace", "toilets": "toilet"}
+        slug_terms = {normalized.get(word, word) for word in words}
+        headline_terms = {normalized.get(word, word) for word in headline}
+        if (slug_terms <= headline_terms and slug_terms & service_subjects and headline_terms & actions
+                or words == {"repiping"} and "repiping" in headline and headline & {"plumbing", "plumber", "plumbers"}):
+            return "service_detail"
     return None
 
 
@@ -61,6 +71,7 @@ def classify_page(
     url: str,
     root_url: str,
     structure: HtmlStructure,
+    flat_service_subjects: bool = False,
 ) -> ClassificationResult:
     path = urlsplit(url).path.rstrip("/") or "/"
     root_path = urlsplit(root_url).path.rstrip("/") or "/"
@@ -109,7 +120,7 @@ def classify_page(
         return ClassificationResult("product_category", ("product_index_path",))
     if any(token in segments for token in {"products", "product", "shop", "items"}):
         return ClassificationResult("product_detail", ("product_path",))
-    service_type = _flat_service_page(segments, text)
+    service_type = _flat_service_page(segments, text, flat_service_subjects=flat_service_subjects)
     if service_type is not None:
         return ClassificationResult(service_type, ("service_path_and_heading",))
     return ClassificationResult("other", (f"unmatched_path:{joined_path or '/'}",))
@@ -193,6 +204,7 @@ def select_key_pages(
     primary_service: str,
     target_market: str,
     gsc_priorities: list[GscPagePriority],
+    quota_budget: int | None = None,
 ) -> list[RankedPage]:
     limit = min(max(limit, 0), 500)
     if limit == 0:
@@ -238,9 +250,10 @@ def select_key_pages(
         if candidate is not None:
             choose(candidate)
 
+    sample_budget = quota_budget if quota_budget is not None else limit
     capped_types = {
-        "blog_post": max(2, limit // 5),
-        "product_detail": max(2, limit // 5),
+        "blog_post": max(2, sample_budget // 5),
+        "product_detail": max(2, sample_budget // 5),
     }
     for item in ranked:
         if len(chosen) >= limit:
