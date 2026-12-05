@@ -149,12 +149,13 @@ def parse_spec(value):
     return parse_week('\n'.join(f"{day}: {', '.join(parts)}" for day,parts in by_day.items()),structured=True)
 
 
-def extract_page(html, *, url, path, identity, budget):
+def extract_page(html, *, url, path, identity, budget, schema_vocab=False):
     """Source-position candidates. Schema ownership uses the existing extractor."""
     candidates=[]
     try:
         tree=parse_html(html,path,budget)
-        drafts, diagnostics, documents=jsonld_candidates(tree,url,url,SiteScope.from_root(str(identity.site_url)))
+        drafts, diagnostics, documents=jsonld_candidates(
+            tree,url,url,SiteScope.from_root(str(identity.site_url)),schema_vocab=schema_vocab)
         # Ownership checks in the old extractor are retained, not relaxed by names/hours.
         owners={(o.start,o.end,o.record_pointer):d.ownership_status for d in drafts for o in d.origins if d.source_kind=='jsonld_property'}
         for block in tree.json_blocks:
@@ -221,7 +222,7 @@ def extract_page(html, *, url, path, identity, budget):
     return list(unique.values())
 
 
-def site_candidates(source, identity):
+def site_candidates(source, identity, *, schema_vocab=False):
     if source is None or identity is None:return []
     limits=SiteBusinessLimits().model_dump();limits.update(max_html_bytes_per_page=4_000_000,max_html_bytes_total=10_000_000)
     budget=ParseBudget(SimpleNamespace(**limits));rows=[]
@@ -230,7 +231,7 @@ def site_candidates(source, identity):
         if deep is None or selected.page_type not in {'home','contact'}:continue
         path=f'/payload/selected_pages/{index}/deep_snapshot/html'
         if not in_scope(str(deep.final_url),SiteScope.from_root(str(identity.site_url))) or not 200<=deep.status_code<300:continue
-        rows.extend(extract_page(deep.html,url=deep.final_url,path=path,identity=identity,budget=budget))
+        rows.extend(extract_page(deep.html,url=deep.final_url,path=path,identity=identity,budget=budget,schema_vocab=schema_vocab))
     return rows
 
 
@@ -275,10 +276,10 @@ def compare_candidates(site, gbp, *, eligible=True):
         compared_days=[DAYS[int(d)] for d in common],omitted_days=[d for i,d in enumerate(DAYS) if str(i) not in common])
 
 
-def inspect_hours(request):
+def inspect_hours(request, *, schema_vocab=False):
     sources={s.kind:s for s in request.evidence_input.sources}
     site,gbp=sources.get('site'),sources.get('public_gbp')
-    left,right=site_candidates(site,request.business_identity),gbp_candidates(gbp)
+    left,right=site_candidates(site,request.business_identity,schema_vocab=schema_vocab),gbp_candidates(gbp)
     eligible=bool(request.business_identity and site and gbp and all(eligibility(s,request.evidence_input.context.evaluated_at) is None for s in (site,gbp)))
     compared=compare_candidates(left,right,eligible=eligible)
     return dict(**compared,site_candidates=left,gbp_candidates=right,
@@ -315,7 +316,10 @@ def outcome(view, audit):
     return decision(view,HOURS,target,state,audit['reason'],evidence=ids,statement=statement,notes=[HOURS_NOTE])
 
 
-def contact_check(audit):
-    return dict(field='opening_hours',result={'mismatch':'mismatch','exact_match':'match','partial_match':'partial_match'}.get(audit['state'],'none'),
+def contact_check(audit, *, include_reason=False):
+    check = dict(field='opening_hours',result={'mismatch':'mismatch','exact_match':'match','partial_match':'partial_match'}.get(audit['state'],'none'),
         status='not_checked' if audit['state']=='not_checked' else 'confirmed',basis=audit.get('basis','text_pattern'),
         compared_components=audit['compared_days'],omitted_components=audit['omitted_days'],evidence_ids=audit.get('evidence_ids',[]))
+    if include_reason and audit['state'] == 'not_checked':
+        check['not_checked_reason'] = audit['reason']
+    return check

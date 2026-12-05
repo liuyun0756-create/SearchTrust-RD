@@ -37,6 +37,7 @@ from app.collectors.site_inventory_models import (
 )
 from app.collectors.site_inventory_selection import RankedPage, classify_page, select_key_pages
 from app.collectors.site_inventory_urls import SiteScope, canonicalize_inventory_url
+from app.collectors.site_page_scope import SYSTEM_PAGE_EXCLUSION, is_system_page
 from app.preflight_v22.urls import UrlSafetyError, UrlUnreachableError
 
 
@@ -107,6 +108,7 @@ class SiteInventoryCollector:
         sampling_quality: bool = False,
         contact_coverage: bool = False,
         reuse_deep_structure: bool = False,
+        customer_page_scope: bool = False,
         clock: Clock = _utc_now,
     ) -> None:
         self.fetcher = fetcher
@@ -122,10 +124,18 @@ class SiteInventoryCollector:
         self.sampling_quality = sampling_quality
         self.contact_coverage = contact_coverage
         self.reuse_deep_structure = reuse_deep_structure and resource_limits
+        self.customer_page_scope = customer_page_scope
+        self._excluded_system_page = False
         self._restored_structures: dict[str, InventoryPageRecord] = {}
         self.contact_urls: list[str] = []
         self._contact_structural_success = False
         self.clock = clock
+
+    def _exclude_system_page(self, *urls):
+        if self.customer_page_scope and is_system_page(*urls):
+            self._excluded_system_page = True
+            return True
+        return False
 
     async def collect(
         self,
@@ -140,6 +150,7 @@ class SiteInventoryCollector:
         discovery_limit = min(max(discovery_limit, 1), 500)
         deep_analysis_limit = min(max(deep_analysis_limit, 1), 50)
         self._restored_structures.clear()
+        self._excluded_system_page = False
         started_at = self.clock()
         initial_scope = SiteScope.from_root(site_url)
         try:
@@ -165,6 +176,8 @@ class SiteInventoryCollector:
                 "root_unreachable",
                 "The site homepage returned an HTTP error.",
             )
+        if self._exclude_system_page(initial_scope.root_url, root_response.final_url):
+            raise SiteInventoryCollectionError("empty_inventory", SYSTEM_PAGE_EXCLUSION)
 
         scope = SiteScope.from_root(root_response.final_url)
         robots = await load_robots(
@@ -191,6 +204,8 @@ class SiteInventoryCollector:
             prefetched: SiteFetchResponse | None = None,
         ) -> bool:
             nonlocal truncated
+            if self._exclude_system_page(raw_url):
+                return False
             if self.contact_coverage and raw_url in self.contact_urls[1:] and self._contact_structural_success:
                 return False
             if self.sampling_quality:
@@ -357,6 +372,7 @@ class SiteInventoryCollector:
             primary_service=primary_service,
             target_market=target_market,
             gsc_priorities=gsc_priorities or [],
+            quota_budget=deep_analysis_limit if self.customer_page_scope else None,
         )
         if self.contact_coverage and len(pages) <= 20 and deep_analysis_limit >= 2:
             from app.collectors.site_contact_coverage import prioritize_contacts
@@ -369,6 +385,8 @@ class SiteInventoryCollector:
             all_candidates_checked="page_failures_present" not in limitations,
         )
         limitations.extend(deep_limitations)
+        if self._excluded_system_page:
+            limitations.append(SYSTEM_PAGE_EXCLUSION)
         if self.reuse_deep_structure:
             refreshed = self._restored_structures
             pages = [refreshed.get(str(page.url), page) for page in pages]
@@ -445,9 +463,12 @@ class SiteInventoryCollector:
             for checked in checked_batch:
                 candidate = checked.candidate
                 record = checked.record
+                if self._exclude_system_page(candidate.url, record.final_url):
+                    continue
                 chosen_url = candidate.url
                 if "seed" not in candidate.sources and record.canonical_url is not None:
-                    chosen_url = str(record.canonical_url)
+                    if not self._exclude_system_page(record.canonical_url):
+                        chosen_url = str(record.canonical_url)
 
                 pending_alias = candidates.pop(chosen_url, None) if chosen_url != candidate.url else None
                 sources = list(candidate.sources)
@@ -524,6 +545,7 @@ class SiteInventoryCollector:
                 url=candidate.url,
                 root_url=scope.root_url,
                 structure=structure,
+                flat_service_subjects=self.customer_page_scope,
             )
             if self.contact_coverage and candidate.url in self.contact_urls and not response.truncated:
                 from app.collectors.site_contact_coverage import confirmed_contact
@@ -601,6 +623,8 @@ class SiteInventoryCollector:
                     cached=structural_responses.get(str(ranked.page.url)),
                 )
             except (SiteFetchError, UrlSafetyError, UrlUnreachableError) as exc:
+                if isinstance(exc, SiteFetchError) and exc.code == "system_page_excluded":
+                    continue
                 outcomes.append((rank, ranked, None, _error_code(exc)))
             else:
                 outcomes.append((rank, ranked, snapshot, None))
@@ -662,6 +686,8 @@ class SiteInventoryCollector:
                 max_bytes=4_000_000 if self.contact_coverage and ranked.page.page_type in {"home", "contact"} else self.deep_max_bytes,
                 accepted_media_types=_HTML_TYPES,
             )
+        if self._exclude_system_page(ranked.page.url, response.final_url):
+            raise SiteFetchError("system_page_excluded", SYSTEM_PAGE_EXCLUSION)
         if response.status_code >= 400:
             raise SiteFetchError("http_error", "The deep page returned an HTTP error.")
         if self.contact_coverage:
@@ -694,7 +720,8 @@ class SiteInventoryCollector:
         if self.reuse_deep_structure and getattr(ranked.page, 'structural_truncated', False):
             from app.collectors.site_inventory_reuse import restored_record
             budget = 4_000_000 if self.contact_coverage and ranked.page.page_type in {'home', 'contact'} else self.deep_max_bytes
-            refreshed = restored_record(ranked.page, response, structure, scope=scope, max_bytes=budget)
+            refreshed = restored_record(ranked.page, response, structure, scope=scope, max_bytes=budget,
+                                        flat_service_subjects=self.customer_page_scope)
             if refreshed is not ranked.page:
                 self._restored_structures[str(ranked.page.url)] = refreshed
         return snapshot

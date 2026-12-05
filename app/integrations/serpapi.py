@@ -309,13 +309,17 @@ async def execute_serpapi_get(
             await _notify_after_attempt(after_attempt, slot + 1, fingerprint, "transport")
             raise SerpApiTransportError("SerpAPI transport request failed.") from exc
 
+        status_code = int(getattr(response, "status_code", 200) or 200)
         try:
             payload = response.json()
         except Exception as exc:  # noqa: BLE001
-            await _notify_after_attempt(after_attempt, slot + 1, fingerprint, "invalid_response")
-            raise SerpApiInvalidResponse("SerpAPI returned an invalid JSON response.") from exc
+            if serpapi_key_failure_kind(status_code, None) is None:
+                await _notify_after_attempt(after_attempt, slot + 1, fingerprint, "invalid_response")
+                raise SerpApiInvalidResponse("SerpAPI returned an invalid JSON response.") from exc
+            # The provider can send an HTML rate-limit or auth response. The
+            # recognized status still conveys that this key can be rotated.
+            payload = {}
         data = payload if isinstance(payload, dict) else {}
-        status_code = int(getattr(response, "status_code", 200) or 200)
         failure_kind = serpapi_key_failure_kind(
             status_code,
             serpapi_payload_error(data),

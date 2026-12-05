@@ -15,6 +15,11 @@ RULESET = 'v22_capability_public_v16'
 EXTRACTION = 'landing_content_rules_v1'
 METRICS = ('local_entities', 'case_study', 'portfolio', 'credentials', 'service_price', 'discount', 'project_budget')
 CITY_LIMIT = 'Only the confirmed target city is checked; other cities, neighbourhoods and landmarks are not assessed.'
+_PERCENT = r'(?<![\w.,/+-])(?:100(?:\.0+)?|[1-9]\d?(?:\.\d+)?|0\.\d*[1-9]\d*)\s*%'
+_PERCENT_OFFER = re.compile(
+    rf'(?:{_PERCENT}\s+(?:off|discount)(?![-\w])|\b(?:save(?:\s+up\s+to)?|discount\s+of)\s+{_PERCENT})',
+    re.I,
+)
 
 
 def select_comparison_ruleset(gbp_enabled, landing_enabled):
@@ -36,8 +41,9 @@ def claim_key(key, evidence):
     if key == 'case_study':
         return re.sub(r'\W+', '', re.split(r'estimated budget', evidence.quote, flags=re.I)[0].casefold())
     if key == 'discount':
-        value = evidence.quote[evidence.quote.find(re.search(r'[$£]', evidence.quote).group()):]
-        return re.sub(r'[^a-z0-9$£]', '', value.casefold())
+        money = re.search(r'[$£]', evidence.quote)
+        if money:
+            return re.sub(r'[^a-z0-9$£]', '', evidence.quote[money.start():].casefold())
     return evidence.quote.casefold()
 
 
@@ -150,7 +156,7 @@ def prepare_landing_input(manifest, request):
     return AnalysisInputManifest.model_validate_json(canonical_json_bytes(raw)), request
 
 
-def extract_content(deep, *, city, business_name, snapshot_id, path, city_positions=None):
+def extract_content(deep, *, city, business_name, snapshot_id, path, city_positions=None, percent_discounts=False):
     """Positive observations only. No provider, file, clock, or mutable input."""
     found = {key: [] for key in METRICS}
     if not deep.html or not deep.text or len(deep.html) > 5_000_000:
@@ -230,6 +236,11 @@ def extract_content(deep, *, city, business_name, snapshot_id, path, city_positi
             add('local_entities', value[max(0, original.start()-40):original.end()+100], location, identity=city.casefold())
         if city_positions is not None:
             continue
+        if percent_discounts and location == 'body' and node.tag in {'p', 'li', 'figcaption'}:
+            offer = _PERCENT_OFFER.search(value)
+            if offer and not any(re.search(r'review|testimonial', n.attrs.get('class', ''), re.I)
+                                 for n in [node, *ancestors(node)]):
+                add('discount', value[max(0, offer.start()-70):offer.end()+85])
         if len(value) < 15:
             continue
         # Explicit numbers or a self-attributed assertion, never job requirements/advice.
@@ -285,7 +296,7 @@ def extract_content(deep, *, city, business_name, snapshot_id, path, city_positi
     return found
 
 
-def build_landing_comparison(request):
+def build_landing_comparison(request, *, percent_discounts=False):
     from app.report_v22.evidence_adapters.site_counts import eligible_html
     from app.collectors.site_inventory_models import SITE_PAGE_TYPE_ORDER
     from app.report_v22.evidence_bindings import host
@@ -308,7 +319,7 @@ def build_landing_comparison(request):
                     continue
                 deep_count += 1
                 found = extract_content(deep, city=city, business_name=name, snapshot_id=source.binding.snapshot_id,
-                    path=path + f'/selected_pages/{index}/deep_snapshot')
+                    path=path + f'/selected_pages/{index}/deep_snapshot', percent_discounts=percent_discounts)
                 for key in METRICS:
                     for evidence in found[key]:
                         if key == 'local_entities' and metrics[key]:

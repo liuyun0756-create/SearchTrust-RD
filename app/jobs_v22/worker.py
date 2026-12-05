@@ -793,13 +793,16 @@ async def on_startup(ctx: dict[str, Any]) -> None:
             # executors retain their original stage and cached snapshot schemas.
             from copy import copy
             acquisition_collector = copy(prospect_executor)
-            acquisition_collector.site_stage = build_site_inventory_stage(settings, resource_limits=True, sampling_quality=True, contact_coverage=True)
+            acquisition_collector.site_stage = build_site_inventory_stage(
+                settings, resource_limits=True, sampling_quality=True, contact_coverage=True,
+                customer_page_scope=settings.V22_GBP_COMPARISON_ENABLED)
             acquisition_collector.competitor_stage = CheckpointedCompetitorCollectionStage(
                 site_stage=CheckpointedCompetitorSiteStage(build_site_inventory_stage(settings, resource_limits=True, sampling_quality=True)),
                 profile_stage=prospect_executor.competitor_stage.profile_stage)
             from app.jobs_v22.customer_gbp_reviews import build_customer_gbp_reviews_stage
 
             ctx["capability_acquisition_preparer"] = CapabilityAcquisitionPreparer(
+                customer_report_enabled=True,
                 customer_reviews_stage=build_customer_gbp_reviews_stage(settings)
                     if settings.V22_CUSTOMER_GBP_REVIEWS_ENABLED and settings.V22_GBP_COMPARISON_ENABLED else None,
                 target_keywords_enabled=settings.V22_TARGET_KEYWORDS_ENABLED,

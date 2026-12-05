@@ -47,6 +47,7 @@ from app.report_v22.models import StrictModel
 
 _CHECKPOINT_VERSION = "site_inventory_v1"
 DEEP_STRUCTURE_CHECKPOINT_VERSION = "site_inventory_v5"
+CUSTOMER_PAGE_SCOPE_VERSION = "site_inventory_v6"
 
 
 class Fetcher(Protocol):
@@ -316,6 +317,7 @@ class CheckpointedSiteInventoryStage:
         sampling_quality: bool = False,
         contact_coverage: bool = False,
         reuse_deep_structure: bool = False,
+        customer_page_scope: bool = False,
     ) -> None:
         self.fetcher = fetcher
         self.firecrawl = firecrawl
@@ -324,6 +326,7 @@ class CheckpointedSiteInventoryStage:
         self.sampling_quality = sampling_quality
         self.contact_coverage = contact_coverage
         self.reuse_deep_structure = reuse_deep_structure and resource_limits
+        self.customer_page_scope = customer_page_scope
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     async def collect(
@@ -355,6 +358,8 @@ class CheckpointedSiteInventoryStage:
         version = "site_inventory_v4" if self.contact_coverage else "site_inventory_v3" if self.sampling_quality else "site_inventory_v2" if self.resource_limits else _CHECKPOINT_VERSION
         if self.reuse_deep_structure:
             version = f"{DEEP_STRUCTURE_CHECKPOINT_VERSION}:{version}"
+        if self.customer_page_scope:
+            version = f"{CUSTOMER_PAGE_SCOPE_VERSION}:{version}"
         final_key = f"{version}:snapshot:{input_digest[7:]}"
 
         async def operation() -> dict[str, Any]:
@@ -390,6 +395,7 @@ class CheckpointedSiteInventoryStage:
                 sampling_quality=self.sampling_quality,
                 contact_coverage=self.contact_coverage,
                 reuse_deep_structure=self.reuse_deep_structure,
+                customer_page_scope=self.customer_page_scope,
             )
             scope = SiteScope.from_root(str(request.business_identity.site_url))
             gsc_priorities = gsc_priorities_from_snapshots(
@@ -485,6 +491,8 @@ class CheckpointedSiteInventoryStage:
         version = "site_inventory_v4" if self.contact_coverage else "site_inventory_v3" if self.sampling_quality else "site_inventory_v2" if self.resource_limits else _CHECKPOINT_VERSION
         if self.reuse_deep_structure:
             version = f"{DEEP_STRUCTURE_CHECKPOINT_VERSION}:{version}"
+        if self.customer_page_scope:
+            version = f"{CUSTOMER_PAGE_SCOPE_VERSION}:{version}"
         final_key = f"{version}:{checkpoint_namespace}:snapshot:{input_digest[7:]}"
 
         async def operation() -> dict[str, Any]:
@@ -520,6 +528,7 @@ class CheckpointedSiteInventoryStage:
                 sampling_quality=self.sampling_quality,
                 contact_coverage=self.contact_coverage,
                 reuse_deep_structure=self.reuse_deep_structure,
+                customer_page_scope=self.customer_page_scope,
             )
             try:
                 snapshot = await collector.collect(
@@ -545,7 +554,9 @@ async def _return_value(value: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
-def build_site_inventory_stage(settings: Settings, *, resource_limits: bool = False, sampling_quality: bool = False, contact_coverage: bool = False) -> CheckpointedSiteInventoryStage:
+def build_site_inventory_stage(settings: Settings, *, resource_limits: bool = False, sampling_quality: bool = False,
+                               contact_coverage: bool = False,
+                               customer_page_scope: bool = False) -> CheckpointedSiteInventoryStage:
     fetcher = BoundedSiteFetcher(
         connect_timeout=settings.V22_SITE_INVENTORY_CONNECT_TIMEOUT_SECONDS,
         read_timeout=settings.V22_SITE_INVENTORY_READ_TIMEOUT_SECONDS,
@@ -565,6 +576,7 @@ def build_site_inventory_stage(settings: Settings, *, resource_limits: bool = Fa
         sampling_quality=sampling_quality,
         contact_coverage=contact_coverage,
         reuse_deep_structure=resource_limits,
+        customer_page_scope=customer_page_scope,
         fetcher=fetcher,
         firecrawl=firecrawl,
         config=SiteInventoryStageConfig(

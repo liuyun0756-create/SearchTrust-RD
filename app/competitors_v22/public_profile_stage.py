@@ -27,11 +27,13 @@ from app.competitors_v22.public_profile import (
     sanitize_public_profile_payload,
 )
 from app.jobs_v22.checkpoints import JobCheckpoints
+from app.jobs_v22.errors import DeterministicJobError
 from app.jobs_v22.cost_ledger import CostLedgerError, JobCostLedger
 from app.jobs_v22.collection_json import CollectionJsonKeyCollision, normalize_collection_json
 from app.jobs_v22.digest import request_digest
 from app.integrations.serpapi import (
     SerpApiKeyState,
+    SerpApiKeysUnavailable,
     configured_serpapi_keys,
     execute_serpapi_get,
 )
@@ -336,6 +338,11 @@ class CheckpointedPublicProfileStage:
             limitations.append("The shared public-provider attempt budget was exhausted.")
         except CollectionJsonKeyCollision:
             raise
+        except SerpApiKeysUnavailable:
+            raise DeterministicJobError(
+                "V22_SERP_PROVIDER_KEYS_UNAVAILABLE",
+                "Competitor profiles could not be collected because all search credentials were unavailable.",
+            ) from None
         except (OSError, ValueError, RuntimeError):
             limitations.append("Public competitor data was only partially available.")
         return CompetitorPublicProfileResult(

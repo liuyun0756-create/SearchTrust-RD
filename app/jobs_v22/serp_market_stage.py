@@ -287,6 +287,12 @@ class CheckpointedSerpProvider:
             failure_kind: str | None,
         ) -> None:
             active = active_claims.pop((key_slot, fingerprint), None)
+            if failure_kind:
+                logger.warning(
+                    "SERP provider attempt failed call_suffix=%s key_slot=%d reason=%s",
+                    call.request_digest[-12:], key_slot, failure_kind,
+                    extra={"key_slot": key_slot, "failure_kind": failure_kind},
+                )
             if self.cost_ledger is not None and active is not None:
                 claim_id, started = active
                 await self.cost_ledger.complete(
@@ -725,6 +731,13 @@ class CheckpointedSerpMarketStage:
                 plan=plan,
                 location_resolution_calls=location_calls,
             )
+        except SerpMarketProviderError as exc:
+            if exc.code != "SERP_PROVIDER_KEYS_UNAVAILABLE":
+                raise
+            raise DeterministicJobError(
+                "V22_SERP_PROVIDER_KEYS_UNAVAILABLE",
+                "Search data could not be collected because all search credentials were unavailable.",
+            ) from None
         except SerpMarketCollectionError as exc:
             error_type = TransientJobError if exc.retryable else DeterministicJobError
             raise error_type(f"V22_{exc.code}", exc.user_message) from exc

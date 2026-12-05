@@ -275,6 +275,27 @@
           "title": "Case Id",
           "type": "string"
         },
+        "customer_report_base_ruleset": {
+          "anyOf": [
+            {
+              "enum": [
+                "v22_capability_public_v13",
+                "v22_capability_public_v14",
+                "v22_capability_public_v15",
+                "v22_capability_public_v16",
+                "v22_capability_public_v17",
+                "v22_capability_public_v18",
+                "v22_capability_public_v20"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Customer Report Base Ruleset"
+        },
         "evaluated_at": {
           "format": "date-time",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
@@ -436,7 +457,8 @@
             "v22_analysis_input_v8",
             "v22_analysis_input_v10",
             "v22_analysis_input_v11",
-            "v22_analysis_input_v12"
+            "v22_analysis_input_v12",
+            "v22_analysis_input_v13"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1210,6 +1232,27 @@
                     ]
                   }
                 }
+              },
+              {
+                "properties": {
+                  "input_manifest": {
+                    "properties": {
+                      "customer_report_base_ruleset": {
+                        "enum": [
+                          "v22_capability_public_v18",
+                          "v22_capability_public_v20"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "customer_report_base_ruleset"
+                    ],
+                    "type": "object"
+                  },
+                  "schema_version": {
+                    "const": "2.2.18"
+                  }
+                }
               }
             ]
           },
@@ -1266,6 +1309,26 @@
                       "2.2.16",
                       "2.2.17"
                     ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "input_manifest": {
+                    "properties": {
+                      "customer_report_base_ruleset": {
+                        "enum": [
+                          "v22_capability_public_v20"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "customer_report_base_ruleset"
+                    ],
+                    "type": "object"
+                  },
+                  "schema_version": {
+                    "const": "2.2.18"
                   }
                 }
               }
@@ -1332,6 +1395,28 @@
                     ]
                   }
                 }
+              },
+              {
+                "properties": {
+                  "input_manifest": {
+                    "properties": {
+                      "customer_report_base_ruleset": {
+                        "enum": [
+                          "v22_capability_public_v17",
+                          "v22_capability_public_v18",
+                          "v22_capability_public_v20"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "customer_report_base_ruleset"
+                    ],
+                    "type": "object"
+                  },
+                  "schema_version": {
+                    "const": "2.2.18"
+                  }
+                }
               }
             ]
           },
@@ -1396,6 +1481,29 @@
                       "2.2.16",
                       "2.2.17"
                     ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "input_manifest": {
+                    "properties": {
+                      "customer_report_base_ruleset": {
+                        "enum": [
+                          "v22_capability_public_v16",
+                          "v22_capability_public_v17",
+                          "v22_capability_public_v18",
+                          "v22_capability_public_v20"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "customer_report_base_ruleset"
+                    ],
+                    "type": "object"
+                  },
+                  "schema_version": {
+                    "const": "2.2.18"
                   }
                 }
               }
@@ -1466,6 +1574,30 @@
                     ]
                   }
                 }
+              },
+              {
+                "properties": {
+                  "input_manifest": {
+                    "properties": {
+                      "customer_report_base_ruleset": {
+                        "enum": [
+                          "v22_capability_public_v15",
+                          "v22_capability_public_v16",
+                          "v22_capability_public_v17",
+                          "v22_capability_public_v18",
+                          "v22_capability_public_v20"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "customer_report_base_ruleset"
+                    ],
+                    "type": "object"
+                  },
+                  "schema_version": {
+                    "const": "2.2.18"
+                  }
+                }
               }
             ]
           },
@@ -1534,6 +1666,31 @@
                       "2.2.16",
                       "2.2.17"
                     ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "input_manifest": {
+                    "properties": {
+                      "customer_report_base_ruleset": {
+                        "enum": [
+                          "v22_capability_public_v14",
+                          "v22_capability_public_v15",
+                          "v22_capability_public_v16",
+                          "v22_capability_public_v17",
+                          "v22_capability_public_v18",
+                          "v22_capability_public_v20"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "customer_report_base_ruleset"
+                    ],
+                    "type": "object"
+                  },
+                  "schema_version": {
+                    "const": "2.2.18"
                   }
                 }
               }
@@ -1763,7 +1920,8 @@
                   "2.2.13",
                   "2.2.15",
                   "2.2.16",
-                  "2.2.17"
+                  "2.2.17",
+                  "2.2.18"
                 ]
               }
             }
@@ -1815,7 +1973,8 @@
                   "2.2.13",
                   "2.2.15",
                   "2.2.16",
-                  "2.2.17"
+                  "2.2.17",
+                  "2.2.18"
                 ]
               }
             }
@@ -1875,6 +2034,36 @@
                 },
                 "required": [
                   "identity_inheritance"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": "2.2.18"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "input_manifest": {
+                "properties": {
+                  "customer_report_base_ruleset": {
+                    "type": "string"
+                  },
+                  "ruleset_version": {
+                    "const": "v22_capability_public_v23"
+                  },
+                  "schema_version": {
+                    "const": "v22_analysis_input_v13"
+                  }
+                },
+                "required": [
+                  "customer_report_base_ruleset"
                 ],
                 "type": "object"
               }
@@ -1943,7 +2132,8 @@
               "2.2.13",
               "2.2.15",
               "2.2.16",
-              "2.2.17"
+              "2.2.17",
+              "2.2.18"
             ]
           }
         },
@@ -2158,7 +2348,8 @@
             "2.2.13",
             "2.2.15",
             "2.2.16",
-            "2.2.17"
+            "2.2.17",
+            "2.2.18"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2238,7 +2429,8 @@
                     "v22_capability_public_v18",
                     "v22_capability_public_v20",
                     "v22_capability_public_v21",
-                    "v22_capability_public_v22"
+                    "v22_capability_public_v22",
+                    "v22_capability_public_v23"
                   ]
                 }
               },
@@ -2343,6 +2535,32 @@
           ],
           "title": "Field",
           "type": "string"
+        },
+        "not_checked_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "source_missing",
+                "source_ineligible",
+                "identity_unresolved",
+                "site_content_not_checked",
+                "comparison_time_gap",
+                "comparator_unsupported",
+                "operating_model_unresolved",
+                "operating_location_unresolved",
+                "public_profile_field_not_readable",
+                "field_not_observed",
+                "hours_not_comparable",
+                "conflicting_hours_sources"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Not Checked Reason"
         },
         "omitted_components": {
           "items": {
@@ -3416,6 +3634,20 @@
           ],
           "title": "Status",
           "type": "string"
+        },
+        "unread_results_at_least": {
+          "anyOf": [
+            {
+              "maximum": 20,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unread Results At Least"
         }
       },
       "required": [
@@ -5156,6 +5388,6 @@
     "report",
     "delivery_revision"
   ],
-  "title": "SearchTrust capability contracts 2.2.22 (reports 2.2.2/2.2.4/2.2.5/2.2.6/2.2.7/2.2.8/2.2.9/2.2.10/2.2.11/2.2.12/2.2.13/2.2.15/2.2.16/2.2.17, delivery v1/v2/v3)",
+  "title": "SearchTrust capability contracts 2.2.23 (reports 2.2.2/2.2.4/2.2.5/2.2.6/2.2.7/2.2.8/2.2.9/2.2.10/2.2.11/2.2.12/2.2.13/2.2.15/2.2.16/2.2.17/2.2.18, delivery v1/v2/v3)",
   "type": "object"
 }

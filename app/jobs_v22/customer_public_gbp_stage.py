@@ -402,7 +402,12 @@ class CheckpointedCustomerPublicGbpStage:
                 "The public GBP provider is temporarily unavailable."
                 if exc.status_code >= 500 else "The public GBP provider rejected the safe lookup.")
             raise error from None
-        except (TimeoutError, SerpApiKeysUnavailable, SerpApiTransportError,
+        except SerpApiKeysUnavailable:
+            raise DeterministicJobError(
+                "V22_SERP_PROVIDER_KEYS_UNAVAILABLE",
+                "Business profile data could not be collected because all search credentials were unavailable.",
+            ) from None
+        except (TimeoutError, SerpApiTransportError,
                 SerpApiInvalidResponse, httpx.TimeoutException, httpx.NetworkError,
                 ValueError, TypeError):
             raise TransientJobError("V22_CUSTOMER_PUBLIC_GBP_UNAVAILABLE",

@@ -13,20 +13,21 @@ import pytest
 
 from app.api.v2.models import AnalyzeRequest
 from app.collectors.serp_market import (
-    SerpMarketProviderError,
+    SerpMarketCollector, SerpMarketProviderError,
     SerpProviderResponse,
 )
 from app.collectors.serp_market_location import LocationLookupResponse
 from app.collectors.serp_market_requests import SerpPlannedCall, build_serp_search_plan
 from app.collectors.serp_market_requests import serp_market_context_from_analyze
 from app.jobs_v22.checkpoints import JobCheckpoints
+from app.jobs_v22.errors import DeterministicJobError
 from app.jobs_v22.cost_ledger import JobCostLedger
 from app.jobs_v22.cost_models import PricingCatalog
 from app.jobs_v22.serp_market_stage import (
     _BoundedHttpClient,
     CheckpointedSerpMarketStage,
     CheckpointedSerpProvider,
-    SerpMarketCheckpointError,
+    SerpMarketCheckpointError, SerpApiSearchAdapter,
     serp_market_cost_counters,
 )
 
@@ -375,3 +376,103 @@ async def test_bad_search_checkpoint_fails_without_provider_access() -> None:
         await provider.search(call)
 
     assert delegate.network_calls == 0
+
+
+def mock_key_adapter(handler, clock):
+    return SerpApiSearchAdapter(keys=["mock-primary","mock-secondary","mock-tertiary"],
+        base_url="https://serpapi.example/search", connect_timeout=2, read_timeout=2, total_timeout=5,
+        max_response_bytes=120_000, clock=clock,
+        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("status", "payload", "reason", "irrelevant_result"), [
+    pytest.param(429, {"error": "No searches remaining."}, "monthly_quota_exhausted", False, id="quota"),
+    pytest.param(401, {"error": "Invalid API key."}, "invalid_or_forbidden", False, id="authentication"),
+    pytest.param(429, None, "rate_limited", False, id="rate-limit"),
+    pytest.param(429, {"error": "No searches remaining."}, "monthly_quota_exhausted", True, id="irrelevant-organic"),
+])
+async def test_market_failover_keeps_frozen_keyword_positions(status, payload, reason, irrelevant_result, caplog):
+    from app.report_v22.capability_public import build_public_capability_report
+    from findings_helpers import seal
+    from test_p1_01_keyword_visibility import keyword_input, reseal
+
+    manifest, value = keyword_input((True,True,True))
+    source = next(source for source in value.evidence_input.sources if source.kind == "serp")
+    gbp = next(source for source in value.evidence_input.sources if source.kind == "public_gbp")
+    name = value.business_identity.business_name
+    url = str(value.business_identity.site_url)
+    keys = {k.kind:k.value for k in gbp.payload.record.observed_entity_keys}
+    place = {"title": name, "website": url, "position": 2, **keys}
+    target_city = value.evidence_input.context.target_market.city
+    negative_query = source.payload.queries[-1] if irrelevant_result else None
+    fallback = []
+
+    def handler(request):
+        assert request.url.host == "serpapi.example"
+        key = request.url.params["api_key"]
+        fallback.append(key)
+        if key == "mock-primary":
+            return httpx.Response(status, json=payload) if payload else httpx.Response(status, text="Rate limit")
+        if request.url.params["engine"] == "google_maps":
+            return httpx.Response(200,json={"local_results":[place]})
+        query = request.url.params["q"]
+        title = f"{query.title()} in {target_city} | {name}"
+        snippet = f"Learn about our {query} services and how to book an appointment in {target_city}."
+        if query == negative_query:
+            title = "Company information"
+            snippet = "Contact our team for office hours and appointment availability."
+        return httpx.Response(200, json={
+            "local_results": {"places": [place]},
+            "organic_results": [{"title": title, "snippet": snippet, "link": url, "position": 2}],
+        })
+
+    clock = lambda: source.payload.completed_at
+    plan = build_serp_search_plan(queries=source.payload.queries,target_point=source.payload.target_point)
+    provider = CheckpointedSerpProvider(
+        delegate=mock_key_adapter(handler,clock), checkpoints=checkpoints(), job_id=source.payload.job_id, clock=clock,
+    )
+    snapshot = await SerpMarketCollector(provider=provider,clock=clock).collect(
+        job_id=source.payload.job_id, plan=plan, location_resolution_calls=0,
+    )
+    assert fallback == ["mock-primary"] + ["mock-secondary"] * len(plan.calls)
+    assert snapshot.budget.provider_attempts == 7
+    assert any(getattr(record,"key_slot",None) == 1 and getattr(record,"failure_kind",None) == reason for record in caplog.records)
+    assert "mock-primary" not in caplog.text and "mock-secondary" not in caplog.text
+    source.payload = snapshot
+    sealed_source = seal(source)
+    for index, item in enumerate(value.evidence_input.sources):
+        if item.kind == "serp":
+            value.evidence_input.sources[index] = sealed_source
+        if item.kind == "competitor":
+            item.payload.market_snapshot_checksum = sealed_source.binding.payload_checksum
+            value.evidence_input.sources[index] = seal(item)
+    manifest, value = reseal(manifest,value)
+    report = build_public_capability_report(manifest,value)
+    for row in report.keyword_visibility.rows:
+        assert (row.local_pack.status,row.local_pack.position) == ("observed",2)
+        assert row.local_pack.reason == "observed"
+        if row.query == negative_query:
+            assert (row.organic.status, row.organic.reason, row.organic.position) == ("not_checked", "sample_not_local", None)
+            assert not row.organic.record_ids
+        else:
+            assert (row.organic.status, row.organic.reason, row.organic.position) == ("observed", "observed", 2)
+
+
+@pytest.mark.anyio
+async def test_exhausting_every_key_fails_analysis_before_snapshot(caplog):
+    calls = []
+    def handler(request):
+        calls.append(request.url.params["api_key"])
+        return httpx.Response(429, json={"error":"No searches remaining."})
+
+    store = checkpoints()
+    stage = CheckpointedSerpMarketStage(
+        location_provider=UnusedLocationProvider(), search_provider=mock_key_adapter(handler,lambda: NOW),clock=lambda:NOW,
+    )
+    with pytest.raises(DeterministicJobError) as err:
+        await stage.collect(job_id=JOB_ID,request=prospect_request(),checkpoints=store)
+    assert err.value.error_code == "V22_SERP_PROVIDER_KEYS_UNAVAILABLE"
+    assert calls == ["mock-primary","mock-secondary","mock-tertiary"]
+    assert [record.key_slot for record in caplog.records if getattr(record,"failure_kind",None) == "monthly_quota_exhausted"] == [1,2,3]
+    assert "mock-primary" not in caplog.text

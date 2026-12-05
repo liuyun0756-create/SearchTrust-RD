@@ -499,6 +499,8 @@ class SerpMarketCollector:
                 results[planned_call.call_id] = normalized
                 call_limitations[planned_call.call_id] = limitations
             except SerpMarketProviderError as exc:
+                if exc.code == "SERP_PROVIDER_KEYS_UNAVAILABLE":
+                    raise
                 completed_at = self.clock()
                 if (
                     not 0 <= exc.provider_attempts <= SERP_PROVIDER_ATTEMPT_LIMIT_PER_CALL

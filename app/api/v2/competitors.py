@@ -7,7 +7,8 @@ from collections.abc import AsyncGenerator
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+import httpx
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 from redis.exceptions import RedisError
 
@@ -27,6 +28,7 @@ from app.api.v2.runtime import SSE_HEARTBEAT, stream_job_states
 from app.competitors_v22.models import CompetitorDiscoveryJobState
 from app.competitors_v22.runtime import CompetitorDiscoveryRuntime
 from app.core.config import settings
+from app.integrations.serpapi_quota import SerpApiQuotaUnavailable, prospect_search_requirement, remaining_searches
 from app.jobs_v22.errors import (
     DurableJobError,
     IdempotencyConflict,
@@ -74,6 +76,22 @@ def _queue_unavailable() -> HTTPException:
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail={"code": "QUEUE_UNAVAILABLE", "message": "The durable task queue is unavailable."},
     )
+
+
+@router.post("/prospect-search-allowance", status_code=204, response_class=Response)
+async def check_prospect_search_allowance(
+    body: Annotated[CompetitorDiscoveryRequest, Depends(parse_competitor_discovery_request)],
+    _: Annotated[None, Depends(require_internal_auth)],
+    __: Annotated[None, Depends(require_v22_competitor_discovery_enabled)],
+) -> Response:
+    try:
+        async with httpx.AsyncClient(timeout=4.0, follow_redirects=False) as client:
+            remaining = await remaining_searches(settings, client)
+    except SerpApiQuotaUnavailable:
+        raise HTTPException(503, detail={"code": "SERPAPI_QUOTA_UNAVAILABLE"}) from None
+    if remaining < prospect_search_requirement(settings, len(body.queries)):
+        raise HTTPException(409, detail={"code": "SERPAPI_QUOTA_INSUFFICIENT"})
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.post(

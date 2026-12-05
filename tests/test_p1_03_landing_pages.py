@@ -49,13 +49,34 @@ def landing_input():
     return prepare_landing_input(m, q)
 
 
-def extract(markup, *, title='A plumbing company', name='Example Plumbing'):
+def extract(markup, *, title='A plumbing company', name='Example Plumbing', percent_discounts=False):
     page = '<html><head><title>' + title + '</title></head><body>' + markup + '</body></html>'
     structure = extract_html_structure(page, page_url='https://example.test/', scope=SiteScope.from_root('https://example.test/'))
     deep = SimpleNamespace(html=page, text=structure.visible_text, title=title, h1=structure.h1,
         collected_at=NOW, url='https://example.test/')
     return extract_content(deep, city='Fresno', business_name=name, snapshot_id=SID,
-        path='/payload/selected_pages/0/deep_snapshot')
+        path='/payload/selected_pages/0/deep_snapshot', percent_discounts=percent_discounts)
+
+
+@pytest.mark.parametrize('copy,present', [
+    ('10% off', True),
+    ('Members receive a 10% discount on qualifying services.', True),
+    ('Save up to 10.5% on qualifying services.', True),
+    ('Save 10 on qualifying services.', False),
+    ('Financing is available at 0% APR for 12 months.', False),
+    ('Customers gave us a 98% satisfaction rating.', False),
+    ('Average rating 4.9/5. Serving customers since 2026.', False),
+    ('About 10% of customers book off-site inspections.', False),
+    ('Save 2026% on qualifying services.', False),
+    ('Save 0% on qualifying services.', False),
+    ('Call for service availability.', False),
+])
+def test_v23_percent_discounts_need_an_explicit_percentage_offer(copy, present):
+    markup = f'<p>{copy}</p>'
+    assert not extract(markup)['discount']
+    current = extract(markup, percent_discounts=True)
+    assert bool(current['discount']) is present
+    assert not current['service_price'] and not current['project_budget']
 
 
 @pytest.mark.parametrize('gbp,landing,expected', [(False, False, 14), (False, True, 14), (True, False, 15), (True, True, 16)])

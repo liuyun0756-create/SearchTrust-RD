@@ -11,6 +11,7 @@ from app.report_v22.capability import AnalysisInputManifest, CapabilityReport, i
 from app.report_v22.public_rule_catalog import OBSERVED
 from app.report_v22.capability_public import build_public_capability_report, _bound_public_sources
 from app.report_v22.customer_review_sample import RULESET as REVIEWS_RULESET, MANIFEST_SCHEMA as REVIEWS_MANIFEST
+from app.report_v22.customer_report_version import RULESET as CUSTOMER_REPORT_RULESET, MANIFEST_SCHEMA as CUSTOMER_REPORT_MANIFEST
 from app.report_v22.findings_models import PublicFindingsInput
 from app.report_v22.identity_input import prepare_identity_input, source_set_checksum
 from app.report_v22.models import StrictModel
@@ -73,7 +74,8 @@ def reassess_public_report(report, request, selection, *, request_id: UUID, eval
     key = selection.branch_ref.split(":", 1)
     if len(key) != 2 or not reference or not any(k.kind == key[0] and k.value == key[1] for k in reference.entity_keys):
         raise ValueError("SAVED_BRANCH_DETAILS_REQUIRED")
-    review_reassessment = base.input_manifest.ruleset_version == REVIEWS_RULESET
+    customer_report = base.input_manifest.ruleset_version == CUSTOMER_REPORT_RULESET
+    review_reassessment = customer_report or base.input_manifest.ruleset_version == REVIEWS_RULESET
     if selection.operating_model is None and not review_reassessment:
         raise ValueError("OPERATING_MODEL_REQUIRED")
     if review_reassessment:
@@ -138,7 +140,9 @@ def reassess_public_report(report, request, selection, *, request_id: UUID, eval
         previous_report=None, implementation=None,
         base_report_ref=dict(report_id=str(base.id), case_id=str(base.input_manifest.case_id),
             report_type=base.report_type, version=base.version, payload_checksum=verified_request_digest(base.model_dump(mode="json"))))
-    if review_reassessment:
+    if customer_report:
+        raw.update(schema_version=CUSTOMER_REPORT_MANIFEST, ruleset_version=CUSTOMER_REPORT_RULESET)
+    elif review_reassessment:
         raw.update(schema_version=REVIEWS_MANIFEST, ruleset_version=REVIEWS_RULESET)
     raw['input_checksum'] = verified_request_digest({k: v for k,v in raw.items() if k != 'input_checksum'})
     manifest = AnalysisInputManifest.model_validate_json(canonical_json_bytes(raw))

@@ -75,9 +75,16 @@ def decode_json(raw, limits, counter):
         raise JsonIssue("jsonld_parse_failed") from None
 
 
-def supported_context(value):
+def supported_context(value, *, schema_vocab=False):
     if isinstance(value, str):
         return value in CONTEXTS
+    if schema_vocab and isinstance(value, dict):
+        return set(value) == {"@vocab"} and isinstance(value["@vocab"], str) and value["@vocab"] in CONTEXTS
+    if schema_vocab and isinstance(value, list):
+        return bool(value) and all(
+            isinstance(item, (str, dict)) and supported_context(item, schema_vocab=True)
+            for item in value
+        )
     return isinstance(value, list) and all(isinstance(item, str) and item in CONTEXTS for item in value)
 
 
@@ -109,7 +116,7 @@ def business(record):
     return any(isinstance(kind, str) and kind in accepted for kind in kinds)
 
 
-def jsonld_candidates(tree, requested_url, final_url, scope):
+def jsonld_candidates(tree, requested_url, final_url, scope, *, schema_vocab=False):
     drafts, diagnostics, documents = [], [], {}
     counter = [0]
     limits = tree.budget.limits
@@ -128,7 +135,8 @@ def jsonld_candidates(tree, requested_url, final_url, scope):
             diagnostics.append(diagnostic(tree, "unsupported_field_shape", node=block))
             continue
         all_records = list(records(document))
-        if any("@context" in record and not supported_context(record["@context"]) for _, record in all_records):
+        if any("@context" in record and not supported_context(record["@context"], schema_vocab=schema_vocab)
+               for _, record in all_records):
             diagnostics.append(diagnostic(tree, "unsupported_context", node=block))
             continue
         documents[(block.content_start, block.content_end)] = document

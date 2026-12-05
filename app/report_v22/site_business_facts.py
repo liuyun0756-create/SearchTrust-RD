@@ -9,6 +9,7 @@ from app.report_v22.site_business_errors import SiteBusinessError, require
 from app.report_v22 import site_business_evidence as evidence
 from app.report_v22.site_business_html import ParseBudget, diagnostic, dom_candidates, parse_html
 from app.report_v22.site_business_jsonld import jsonld_candidates
+from app.report_v22.customer_report_version import RULESET as CUSTOMER_REPORT_RULESET
 from app.report_v22.site_business_models import (
     CandidateDiagnostic, CandidateFieldStatus, CandidatePage, CandidateSourceStatus, FIELD_NAMES,
     SiteBusinessFactsInput, SiteBusinessFactsResult, VERSION, TEXT_PATTERN_VERSION,
@@ -102,7 +103,9 @@ def build_site_business_facts(value: SiteBusinessFactsInput | dict, *, text_patt
                         retained += len(canonical_json_bytes(page_record))
                         require(retained <= limits.max_output_bytes, "LIMIT_EXCEEDED")
                         continue
-                    structured, diagnostics, documents = jsonld_candidates(tree, page.url, deep.final_url, scope)
+                    structured, diagnostics, documents = jsonld_candidates(
+                        tree, page.url, deep.final_url, scope, schema_vocab=ruleset_version == CUSTOMER_REPORT_RULESET
+                    )
                     dom, dom_diagnostics = dom_candidates(tree, text_patterns=text_patterns, gbp_phone=gbp_phone, gbp_address=gbp_address, country=country)
                     diagnostics.extend(dom_diagnostics)
                     drafts = [*structured, *dom]
