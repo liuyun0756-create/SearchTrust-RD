@@ -136,6 +136,7 @@ def assess_bound_profile(request, *, include_observed_url=False, strict_branch=F
     from app.preflight_v22.gbp_identity import assess_candidate, observations_from_site_selection, record_from_saved_mapping
     from app.preflight_v22.gbp_identity_models import GbpIdentityRequest
     from app.report_v22.business_identity_v2 import AlignmentIdentityV2
+    from app.report_v22.customer_report_version import RULESET as CUSTOMER_REPORT_RULESET
     from app.report_v22.site_business_facts import build_site_business_facts
     from app.report_v22.site_business_models import SiteBusinessFactsInput
     from app.report_v22.site_business_selection import select_site_business_candidates
@@ -158,9 +159,18 @@ def assess_bound_profile(request, *, include_observed_url=False, strict_branch=F
     site = next((s for s in request.evidence_input.sources if s.kind == "site"), None)
     facts = build_site_business_facts(SiteBusinessFactsInput(context=dict(case_id=ctx.case_id,
         report_type="prospect", site_url=ctx.site_url, evaluated_at=ctx.evaluated_at), source=site,
-        limits=request.site_business_limits), resource_limits=True)
+        limits=request.site_business_limits), resource_limits=True,
+        ruleset_version=CUSTOMER_REPORT_RULESET if strict_branch else None)
     selection = select_site_business_candidates(facts, AlignmentIdentityV2(identity, ctx.target_market), request.site_gbp_alignment_limits)
     observations = observations_from_site_selection(facts, selection)
+    if strict_branch:
+        # A declared phone for the site business is a comparable branch fact.
+        # Other contact links may lead to different departments or tracking lines.
+        declared = {candidate.candidate_id for candidate in facts.candidates
+                    if candidate.field == "phone" and candidate.source_kind == "jsonld_property"}
+        comparable = [phone for phone in observations["phones"] if phone.source_ref.rsplit("/", 1)[-1] in declared]
+        if comparable:
+            observations["phones"] = comparable
     lookup = GbpIdentityRequest(case_ref=str(ctx.case_id), site_url=ctx.site_url, country_code=identity.country_code,
         target_market=ctx.target_market, evaluated_at=ctx.evaluated_at,
         phones=observations["phones"], names=observations["names"], saved_records=[record])
