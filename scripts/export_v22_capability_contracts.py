@@ -23,7 +23,7 @@ def artifacts():
             for child in value: canonical_identifiers(child)
     canonical_identifiers(schema)
     schema["$schema"]="https://json-schema.org/draft/2020-12/schema"
-    schema["title"]=f"SearchTrust capability contracts {CONTRACT_VERSION} (reports 2.2.2/2.2.4/2.2.5/2.2.6/2.2.7/2.2.8/2.2.9/2.2.10/2.2.11/2.2.12/2.2.13/2.2.15/2.2.16/2.2.17/2.2.18, delivery v1/v2/v3)"
+    schema["title"]=f"SearchTrust capability contracts {CONTRACT_VERSION} (reports 2.2.2/2.2.4/2.2.5/2.2.6/2.2.7/2.2.8/2.2.9/2.2.10/2.2.11/2.2.12/2.2.13/2.2.15/2.2.16/2.2.17/2.2.18/2.2.19, delivery v1/v2/v3)"
     values={"capability.schema.json":schema,"fixtures/rejected.json":invalid_examples(),"fixtures/microseconds.json":microsecond_example()}
     for mode in ("acquisition","first_service","after_acquisition","review"):
         for count in range(4): values[f"fixtures/{mode}-{count}.json"]=example_report(mode,count)

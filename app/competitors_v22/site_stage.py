@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from typing import Literal, Protocol
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import Field, model_validator
 
 from app.api.v2.models import ConfirmedCompetitor
-from app.collectors.site_inventory_models import GscPagePriority, SiteInventorySnapshot, InventorySnapshot
+from app.collectors.site_inventory_models import GscPagePriority, InventorySnapshot, SiteFailure, SiteInventorySnapshot
 from app.competitors_v22.models import (
     COMPETITOR_MAX_COUNT,
     COMPETITOR_MIN_COUNT,
@@ -45,6 +46,7 @@ class CompetitorSiteInventoryResult(StrictModel):
     competitor_id: CompetitorId
     status: Literal["available", "partial", "unavailable"]
     inventory: InventorySnapshot | None = None
+    failure: SiteFailure | None = None
     limitations: list[str] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
@@ -70,8 +72,9 @@ def _market_text(target_market: TargetMarket) -> str:
 
 
 class CheckpointedCompetitorSiteStage:
-    def __init__(self, collector: SiteCollector) -> None:
+    def __init__(self, collector: SiteCollector, *, record_failure=False) -> None:
         self.collector = collector
+        self.record_failure = record_failure
 
     async def collect(
         self,
@@ -91,6 +94,7 @@ class CheckpointedCompetitorSiteStage:
             raise ValueError("competitor deep page limit must be positive")
 
         async def collect_one(competitor: ConfirmedCompetitor) -> CompetitorSiteInventoryResult:
+            redirect_target = None
             try:
                 inventory = await self.collector.collect_inventory_for_site(
                     job_id=job_id,
@@ -105,15 +109,26 @@ class CheckpointedCompetitorSiteStage:
                     cost_ledger=cost_ledger,
                 )
                 if normalize_domain("https://" + inventory.canonical_host) != normalize_domain(str(competitor.website_url)):
+                    parsed = urlsplit(str(inventory.root_url))
+                    redirect_target = (parsed.hostname or "") + parsed.path
                     raise ValueError("competitor inventory crossed its canonical website boundary")
             except asyncio.CancelledError:
                 raise
             except CollectionJsonKeyCollision:
                 raise
-            except (DeterministicJobError, OSError, ValueError):
+            except (DeterministicJobError, OSError, ValueError) as exc:
+                failure = None
+                if self.record_failure:
+                    outer = exc
+                    while exc.__cause__ is not None:
+                        exc = exc.__cause__
+                    failure = SiteFailure(exception_type=type(exc).__name__,
+                        http_status=getattr(exc, "http_status", None) or getattr(outer, "http_status", None),
+                        redirect_target=redirect_target[:600] if redirect_target else None)
                 return CompetitorSiteInventoryResult(
                     competitor_id=competitor.competitor_id,
                     status="unavailable",
+                    failure=failure,
                     limitations=["The competitor website could not be collected within safe limits."],
                 )
             status = "available" if not inventory.limitations else "partial"

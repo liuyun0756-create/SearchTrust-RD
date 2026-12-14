@@ -36,6 +36,8 @@ def variants():
         review_input,
         (promote_public_manifest(review_input[0]), review_input[1]),
         (promote_public_manifest(local[0]), local[1]),
+        (promote_public_manifest(review_input[0], narrative=True), review_input[1]),
+        (promote_public_manifest(local[0], narrative=True), local[1]),
     )
 
 
@@ -131,7 +133,7 @@ def main():
         target.mkdir(parents=True, exist_ok=True)
     for manifest, request in variants():
         data = canonical_json_bytes(TypeAdapter(dict).dump_python(fixture(manifest, request), mode="json")) + b"\n"
-        suffix = "-without-reviews" if manifest.ruleset_version.endswith("_v23") and not manifest.has_customer_reviews else ""
+        suffix = "-without-reviews" if manifest.customer_report_base_ruleset and not manifest.has_customer_reviews else ""
         path = target / f"{manifest.ruleset_version.removeprefix('v22_capability_public_')}{suffix}.json"
         if args.check:
             if path.read_bytes() != data:

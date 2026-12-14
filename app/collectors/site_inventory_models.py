@@ -79,6 +79,12 @@ InventoryErrorCode = Literal[
 ]
 
 
+class SiteFailure(StrictModel):
+    exception_type: str = Field(min_length=1, max_length=100)
+    http_status: int | None = Field(default=None, ge=100, le=599)
+    redirect_target: str | None = Field(default=None, max_length=600)
+
+
 class InventoryCount(StrictModel):
     label: str = Field(min_length=1, max_length=100)
     count: int = Field(ge=0, le=10_000)

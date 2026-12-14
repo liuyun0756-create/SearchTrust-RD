@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, HttpUrl, field_validator, model_validator
+from pydantic import AwareDatetime, Field, HttpUrl, field_validator, model_serializer, model_validator
 
 from app.api.v2.competitor_models import (
     CompetitorDiscoveryError,
@@ -17,6 +17,7 @@ from app.api.v2.competitor_models import (
 )
 from app.api.v2.models import CompetitorCandidate, ConfirmedCompetitor, DataGap
 from app.collectors.serp_market_models import SerpMarketSnapshot
+from app.collectors.site_inventory_models import SiteFailure
 from app.collectors.site_inventory_models import SiteInventorySnapshot, InventorySnapshot
 from app.competitors_v22.limits import (
     COMPETITOR_COUNT,
@@ -260,12 +261,22 @@ class CompetitorSnapshot(StrictModel):
     public_gbp_status: CompetitorSourceStatus
     reviews_status: CompetitorSourceStatus
     site_inventory: InventorySnapshot | None = None
+    site_failure: SiteFailure | None = None
     public_gbp: PublicGbpProfile | None = None
     reviews: list[PublicReviewRecord] = Field(default_factory=list, max_length=COMPETITOR_REVIEW_SAMPLE_LIMIT)
     limitations: list[BoundedLimitation] = Field(default_factory=list, max_length=100)
 
+    @model_serializer(mode="wrap")
+    def omit_missing_site_failure(self, handler):
+        result = handler(self)
+        if self.site_failure is None:
+            result.pop("site_failure", None)
+        return result
+
     @model_validator(mode="after")
     def validate_sources(self) -> "CompetitorSnapshot":
+        if self.site_failure and self.site_status != "unavailable":
+            raise ValueError("site failure requires unavailable inventory")
         if self.site_inventory is None:
             if self.analyzed_page_count != 0 or self.site_status == "available":
                 raise ValueError("missing site inventory cannot be available or analyzed")
