@@ -278,6 +278,36 @@ def same_day_observation(site, parsed_paths):
     return None
 
 
+def compare_profile_metric(observation, competitor_rows, key):
+    """Compare bound profile-level values using their original observation times."""
+    if observation is None:
+        return [], None
+
+    observed_at = datetime.fromisoformat(observation.observed_at)
+    window = timedelta(hours=24)
+    comparable = []
+    for row in competitor_rows:
+        metric = row["metrics"][key]
+        if (metric["status"] != "observed" or metric["lower_bound"]
+                or not metric["sampled_at"] or not metric["source_refs"]):
+            continue
+        sampled_at = datetime.fromisoformat(metric["sampled_at"].replace("Z", "+00:00"))
+        if abs(sampled_at - observed_at) <= window:
+            comparable.append((metric["value"], sampled_at))
+
+    def in_window(candidates):
+        for size in (3, 2):
+            for group in combinations(candidates, size):
+                times = [observed_at, *(at for _, at in group)]
+                if max(times) - min(times) <= window:
+                    return [value for value, _ in group]
+        return []
+
+    higher = in_window([pair for pair in comparable if pair[0] > observation.value])
+    lower = in_window(comparable) if all(value < observation.value for value, _ in comparable) else []
+    return higher, max(lower, default=None)
+
+
 def build_customer_narrative(manifest, request, raw, *, parsed_paths):
     from app.report_v22.keyword_visibility import assess_bound_profile, build_keyword_visibility
 
@@ -288,37 +318,9 @@ def build_customer_narrative(manifest, request, raw, *, parsed_paths):
     keys = match[0] if match else {}
     visibility = build_keyword_visibility(request, record_read_limits=True, bound_profile=keys)
     profile = build_profile(manifest, customer, serp, keys)
-    comparison = raw.get("gbp_comparison", {}).get("rows", [])
-    def dated_values(key, observation):
-        if observation is None:
-            return [], None
-        observed = datetime.fromisoformat(observation.observed_at)
-        values = []
-        for row in comparison[1:]:
-            metric = row["metrics"][key]
-            if metric["status"] == "observed" and metric["sampled_at"]:
-                at = datetime.fromisoformat(metric["sampled_at"].replace("Z", "+00:00"))
-                if abs(at - observed) <= timedelta(hours=24):
-                    values.append((metric["value"], at))
-        return values, observed
-
-    def comparable_group(candidates, observed):
-        for size in (3, 2):
-            for group in combinations(candidates, size):
-                times = [observed, *(at for _, at in group)]
-                if max(times) - min(times) <= timedelta(hours=24):
-                    return [value for value, _ in group]
-        return []
-
-    def leading_value(key, observation):
-        rivals, observed = dated_values(key, observation)
-        if not rivals or any(value >= observation.value for value, _ in rivals):
-            return None
-        group = comparable_group(rivals, observed)
-        return max(group) if group else None
-
-    rivals, observed = dated_values("review_count", profile.review_count)
-    higher = comparable_group([pair for pair in rivals if pair[0] > profile.review_count.value], observed)
+    competitor_rows = raw.get("gbp_comparison", {}).get("rows", [])[1:]
+    higher, review_lead = compare_profile_metric(profile.review_count, competitor_rows, "review_count")
+    _, rating_lead = compare_profile_metric(profile.rating, competitor_rows, "rating")
     samples = []
     for index, row in enumerate(raw.get("landing_page_comparison", {}).get("rows", [])):
         item = competitors[index - 1] if index else None
@@ -335,10 +337,9 @@ def build_customer_narrative(manifest, request, raw, *, parsed_paths):
         samples.append(ContentSample(name=row["name"], metrics=metrics,
                                      site_failure=item.site_failure if item else None))
     categories = customer.payload.record.fields.categories if keys else None
-    lead = leading_value("review_count", profile.review_count)
     return CustomerNarrative(customer_profile=profile, search_rows=search_rows(visibility, serp, competitors),
         page_issues=page_issues(site, categories.value if categories and categories.state == "observed" else []),
         content_samples=samples, review_gap=sorted((int(value) for value in higher), reverse=True),
-        review_lead_over=int(lead) if lead is not None else None,
-        rating_lead_over=leading_value("rating", profile.rating),
+        review_lead_over=int(review_lead) if review_lead is not None else None,
+        rating_lead_over=rating_lead,
         same_day_service=same_day_observation(site, parsed_paths))

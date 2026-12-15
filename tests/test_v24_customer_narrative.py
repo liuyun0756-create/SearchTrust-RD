@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from app.report_v22.capability_public import build_public_capability_report
-from app.report_v22.customer_narrative import build_profile, coverage_for
+from app.report_v22.customer_narrative import ProfileObservation, build_profile, compare_profile_metric, coverage_for
 from app.report_v22.customer_report_version import promote_public_manifest
 from app.report_v22.keyword_visibility import assess_bound_profile
 from test_p1_08_local_entity_coverage import local_entity_input
@@ -107,3 +107,31 @@ def test_page_one_names_require_a_bound_competitor_or_a_single_corroborated_maps
     assert row.page_one_directories == ["Yelp", "Thumbtack"]
     assert row.page_one_peers == ["Peer Plumbing"]
     assert row.organic.evidence_refs == ["snapshot:/payload/query_runs/0/results/5/url"]
+
+
+@pytest.mark.parametrize(
+    "first_time, second_time, lower_bound, expected",
+    [
+        ("2026-12-15T00:00:00Z", "2026-12-15T23:59:59Z", False, [29, 569]),
+        ("2026-12-15T00:00:00Z", "2026-12-16T00:00:00Z", False, [29, 569]),
+        ("2026-12-15T00:00:00Z", "2026-12-16T00:00:01Z", False, []),
+        ("2026-12-14T23:00:00Z", "2026-12-15T23:00:01Z", False, []),
+        ("2026-12-15T00:00:00Z", "2026-12-15T00:00:01Z", True, []),
+    ],
+)
+def test_maps_review_gap_requires_two_exact_profile_totals_within_one_24_hour_window(
+    first_time, second_time, lower_bound, expected,
+):
+    profile = ProfileObservation(
+        value=10, value_source="maps", observed_at="2026-12-15T00:00:00Z", evidence_ref="saved-maps:count",
+    )
+
+    def row(value, sampled_at, *, lower_bound=False):
+        return {"metrics": {"review_count": {
+            "status": "observed", "lower_bound": lower_bound, "value": value,
+            "sampled_at": sampled_at, "source_refs": ["saved-profile:count"],
+        }}}
+
+    assert compare_profile_metric(
+        profile, [row(29, first_time), row(569, second_time, lower_bound=lower_bound)], "review_count",
+    ) == (expected, None)
