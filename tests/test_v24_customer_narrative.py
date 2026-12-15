@@ -80,3 +80,30 @@ def test_coverage_requires_five_successful_pages_and_each_applicable_type(count,
     result = coverage_for("discount", inventory, "/payload", paths)
     assert result.pages_checked == result.eligible_sample_pages == count
     assert result.scope_complete is complete
+
+
+def test_page_one_names_require_a_bound_competitor_or_a_single_corroborated_maps_branch():
+    from app.report_v22.customer_narrative import search_rows
+
+    def result(kind, url, name, position, cid=None):
+        return SimpleNamespace(result_type=kind, url=url, display_name=name, position=position,
+                               provider_cid=cid, provider_place_id=None)
+
+    absent = SimpleNamespace(status="not_detected", position=None, reason="first_page_absent", evidence_paths=[])
+    visibility = SimpleNamespace(rows=[SimpleNamespace(query="Plumber Fresno", organic=absent, maps=absent, local_pack=absent)])
+    records = [
+        result("organic", "https://m.yelp.com/", "Yelp page", 1),
+        result("organic", "https://peer.test/", "Peer title", 2),
+        result("organic", "https://unknown.test/", "Unknown plumber", 3),
+        result("organic", "https://thumbtack.com/", "Thumbtack results", 4),
+        result("organic", "https://other.test/", "Ambiguous peer", 5),
+        result("maps", "https://peer.test/", "Peer Plumbing", 2, "10"),
+        result("maps", "https://other.test/", "First branch", 3, "11"),
+        result("maps", "https://other.test/", "Second branch", 4, "12"),
+    ]
+    run = SimpleNamespace(results=records, maps_call=SimpleNamespace(status="succeeded"))
+    serp = SimpleNamespace(payload=SimpleNamespace(query_runs=[run]), binding=SimpleNamespace(snapshot_id="snapshot"))
+    row = search_rows(visibility, serp, [])[0]
+    assert row.page_one_directories == ["Yelp", "Thumbtack"]
+    assert row.page_one_peers == ["Peer Plumbing"]
+    assert row.organic.evidence_refs == ["snapshot:/payload/query_runs/0/results/5/url"]

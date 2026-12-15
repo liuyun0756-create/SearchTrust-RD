@@ -90,8 +90,11 @@ class CustomerNarrative(StrictModel):
 DIRECTORIES = {
     "angi.com": "Angi",
     "bbb.org": "BBB",
+    "bestplumbers.com": "Best Plumbers",
     "homeadvisor.com": "HomeAdvisor",
+    "thumbtack.com": "Thumbtack",
     "tripadvisor.com": "Tripadvisor",
+    "m.yelp.com": "Yelp",
     "yelp.com": "Yelp",
     "yellowpages.com": "Yellow Pages",
 }
@@ -152,6 +155,21 @@ def search_rows(visibility, serp, competitors):
     from app.report_v22.evidence_bindings import host
 
     names = {host(item.competitor.website_url): item.competitor.business_name for item in competitors}
+    local_domains = {}
+    if serp:
+        for index, run in enumerate(serp.payload.query_runs):
+            if run.maps_call.status != "succeeded":
+                continue
+            for offset, record in enumerate(run.results):
+                if record.result_type != "maps" or not record.url or not (record.provider_cid or record.provider_place_id):
+                    continue
+                domain = host(record.url)
+                if domain and domain not in DIRECTORIES:
+                    proof = source_ref(serp, f"/payload/query_runs/{index}/results/{offset}/url")
+                    keys = (record.provider_cid, record.provider_place_id)
+                    local_domains.setdefault(domain, {}).setdefault(keys, (record.display_name, proof))
+    peer_domains = {domain: next(iter(candidates.values()))
+                    for domain, candidates in local_domains.items() if len(candidates) == 1}
     rows = []
     for index, row in enumerate(visibility.rows):
         channels = {channel: SearchPosition(status=value.status, position=value.position, reason=value.reason,
@@ -164,10 +182,15 @@ def search_rows(visibility, serp, competitors):
                 if record.result_type != "organic" or record.url is None:
                     continue
                 domain = host(record.url)
-                if domain in names:
-                    peers.append(names[domain])
-                elif domain in DIRECTORIES:
+                if domain in DIRECTORIES:
                     directories.append(DIRECTORIES[domain])
+                elif domain in names:
+                    peers.append(names[domain])
+                elif domain in peer_domains:
+                    name, proof = peer_domains[domain]
+                    if name not in peers and len(set(peers)) < 2:
+                        peers.append(name)
+                        channels["organic"].evidence_refs.append(proof)
         rows.append(SearchRow(query=row.query, **channels, page_one_peers=list(dict.fromkeys(peers))[:2],
                              page_one_directories=list(dict.fromkeys(directories))[:2]))
     return rows
