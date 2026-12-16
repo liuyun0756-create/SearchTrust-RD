@@ -458,7 +458,8 @@
             "v22_analysis_input_v10",
             "v22_analysis_input_v11",
             "v22_analysis_input_v12",
-            "v22_analysis_input_v13"
+            "v22_analysis_input_v13",
+            "v22_analysis_input_v14"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1250,7 +1251,10 @@
                     "type": "object"
                   },
                   "schema_version": {
-                    "const": "2.2.18"
+                    "enum": [
+                      "2.2.18",
+                      "2.2.19"
+                    ]
                   }
                 }
               }
@@ -1328,7 +1332,10 @@
                     "type": "object"
                   },
                   "schema_version": {
-                    "const": "2.2.18"
+                    "enum": [
+                      "2.2.18",
+                      "2.2.19"
+                    ]
                   }
                 }
               }
@@ -1414,7 +1421,10 @@
                     "type": "object"
                   },
                   "schema_version": {
-                    "const": "2.2.18"
+                    "enum": [
+                      "2.2.18",
+                      "2.2.19"
+                    ]
                   }
                 }
               }
@@ -1503,7 +1513,10 @@
                     "type": "object"
                   },
                   "schema_version": {
-                    "const": "2.2.18"
+                    "enum": [
+                      "2.2.18",
+                      "2.2.19"
+                    ]
                   }
                 }
               }
@@ -1595,7 +1608,10 @@
                     "type": "object"
                   },
                   "schema_version": {
-                    "const": "2.2.18"
+                    "enum": [
+                      "2.2.18",
+                      "2.2.19"
+                    ]
                   }
                 }
               }
@@ -1690,7 +1706,10 @@
                     "type": "object"
                   },
                   "schema_version": {
-                    "const": "2.2.18"
+                    "enum": [
+                      "2.2.18",
+                      "2.2.19"
+                    ]
                   }
                 }
               }
@@ -1921,7 +1940,8 @@
                   "2.2.15",
                   "2.2.16",
                   "2.2.17",
-                  "2.2.18"
+                  "2.2.18",
+                  "2.2.19"
                 ]
               }
             }
@@ -1974,7 +1994,8 @@
                   "2.2.15",
                   "2.2.16",
                   "2.2.17",
-                  "2.2.18"
+                  "2.2.18",
+                  "2.2.19"
                 ]
               }
             }
@@ -2069,6 +2090,62 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": "2.2.19"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "input_manifest": {
+                "properties": {
+                  "customer_report_base_ruleset": {
+                    "type": "string"
+                  },
+                  "ruleset_version": {
+                    "const": "v22_capability_public_v24"
+                  },
+                  "schema_version": {
+                    "const": "v22_analysis_input_v14"
+                  }
+                },
+                "required": [
+                  "customer_report_base_ruleset"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "else": {
+            "not": {
+              "required": [
+                "customer_narrative"
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": "2.2.19"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "customer_narrative": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "customer_narrative"
+            ]
+          }
         }
       ],
       "else": {
@@ -2133,7 +2210,8 @@
               "2.2.15",
               "2.2.16",
               "2.2.17",
-              "2.2.18"
+              "2.2.18",
+              "2.2.19"
             ]
           }
         },
@@ -2213,6 +2291,17 @@
           ],
           "default": null,
           "title": "Contact Checks"
+        },
+        "customer_narrative": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CustomerNarrative"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "evidence": {
           "items": {
@@ -2349,7 +2438,8 @@
             "2.2.15",
             "2.2.16",
             "2.2.17",
-            "2.2.18"
+            "2.2.18",
+            "2.2.19"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2430,7 +2520,8 @@
                     "v22_capability_public_v20",
                     "v22_capability_public_v21",
                     "v22_capability_public_v22",
-                    "v22_capability_public_v23"
+                    "v22_capability_public_v23",
+                    "v22_capability_public_v24"
                   ]
                 }
               },
@@ -2604,6 +2695,217 @@
         "evidence_ids"
       ],
       "title": "ContactCheck",
+      "type": "object"
+    },
+    "ContentSample": {
+      "additionalProperties": false,
+      "properties": {
+        "metrics": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PageMetric"
+          },
+          "title": "Metrics",
+          "type": "object"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "site_failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SiteFailure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "metrics",
+        "site_failure"
+      ],
+      "title": "ContentSample",
+      "type": "object"
+    },
+    "Coverage": {
+      "additionalProperties": false,
+      "properties": {
+        "applicable_page_types": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Applicable Page Types",
+          "type": "array"
+        },
+        "checked_page_types": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Checked Page Types",
+          "type": "array"
+        },
+        "eligible_sample_pages": {
+          "maximum": 500,
+          "minimum": 0,
+          "title": "Eligible Sample Pages",
+          "type": "integer"
+        },
+        "pages_checked": {
+          "maximum": 50,
+          "minimum": 0,
+          "title": "Pages Checked",
+          "type": "integer"
+        },
+        "scope_complete": {
+          "title": "Scope Complete",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pages_checked",
+        "eligible_sample_pages",
+        "applicable_page_types",
+        "checked_page_types",
+        "scope_complete"
+      ],
+      "title": "Coverage",
+      "type": "object"
+    },
+    "CustomerNarrative": {
+      "additionalProperties": false,
+      "properties": {
+        "content_samples": {
+          "items": {
+            "$ref": "#/$defs/ContentSample"
+          },
+          "maxItems": 4,
+          "title": "Content Samples",
+          "type": "array"
+        },
+        "customer_profile": {
+          "$ref": "#/$defs/CustomerProfile"
+        },
+        "page_issues": {
+          "items": {
+            "$ref": "#/$defs/PageIssue"
+          },
+          "maxItems": 500,
+          "title": "Page Issues",
+          "type": "array"
+        },
+        "rating_lead_over": {
+          "anyOf": [
+            {
+              "maximum": 5.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Rating Lead Over"
+        },
+        "review_gap": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 3,
+          "title": "Review Gap",
+          "type": "array"
+        },
+        "review_lead_over": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Review Lead Over"
+        },
+        "same_day_service": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceObservation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "schema_version": {
+          "const": "customer_narrative_v1",
+          "default": "customer_narrative_v1",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "search_rows": {
+          "items": {
+            "$ref": "#/$defs/SearchRow"
+          },
+          "maxItems": 5,
+          "title": "Search Rows",
+          "type": "array"
+        }
+      },
+      "required": [
+        "customer_profile",
+        "search_rows",
+        "page_issues",
+        "content_samples",
+        "review_gap",
+        "review_lead_over",
+        "rating_lead_over"
+      ],
+      "title": "CustomerNarrative",
+      "type": "object"
+    },
+    "CustomerProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "match_kind": {
+          "enum": [
+            "machine_matched",
+            "human_confirmed",
+            "unresolved"
+          ],
+          "title": "Match Kind",
+          "type": "string"
+        },
+        "rating": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileObservation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "review_count": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileObservation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "match_kind"
+      ],
+      "title": "CustomerProfile",
       "type": "object"
     },
     "CustomerReviewProvenance": {
@@ -4642,6 +4944,90 @@
       "title": "OperatingPlace",
       "type": "object"
     },
+    "PageIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "http_status": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Http Status"
+        },
+        "impact_tier": {
+          "title": "Impact Tier",
+          "type": "integer"
+        },
+        "role_proof": {
+          "enum": [
+            "linked_category",
+            "service",
+            "contact",
+            "other",
+            "unreferenced"
+          ],
+          "title": "Role Proof",
+          "type": "string"
+        },
+        "target_label": {
+          "title": "Target Label",
+          "type": "string"
+        },
+        "target_path": {
+          "title": "Target Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target_path",
+        "target_label",
+        "http_status",
+        "impact_tier",
+        "role_proof",
+        "evidence_refs"
+      ],
+      "title": "PageIssue",
+      "type": "object"
+    },
+    "PageMetric": {
+      "additionalProperties": false,
+      "properties": {
+        "coverage": {
+          "$ref": "#/$defs/Coverage"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "observed",
+            "not_seen",
+            "not_assessed"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "coverage",
+        "reason"
+      ],
+      "title": "PageMetric",
+      "type": "object"
+    },
     "PossibleReason": {
       "additionalProperties": false,
       "properties": {
@@ -5082,6 +5468,47 @@
       "title": "PriorityDecision",
       "type": "object"
     },
+    "ProfileObservation": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence_ref": {
+          "title": "Evidence Ref",
+          "type": "string"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "title": "Observed At",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Value"
+        },
+        "value_source": {
+          "enum": [
+            "profile",
+            "maps"
+          ],
+          "title": "Value Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "value_source",
+        "observed_at",
+        "evidence_ref"
+      ],
+      "title": "ProfileObservation",
+      "type": "object"
+    },
     "ReportReference": {
       "additionalProperties": false,
       "properties": {
@@ -5124,6 +5551,155 @@
         "payload_checksum"
       ],
       "title": "ReportReference",
+      "type": "object"
+    },
+    "SearchPosition": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "position": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Position"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "observed",
+            "not_detected",
+            "not_checked"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "position",
+        "reason",
+        "evidence_refs"
+      ],
+      "title": "SearchPosition",
+      "type": "object"
+    },
+    "SearchRow": {
+      "additionalProperties": false,
+      "properties": {
+        "local_pack": {
+          "$ref": "#/$defs/SearchPosition"
+        },
+        "maps": {
+          "$ref": "#/$defs/SearchPosition"
+        },
+        "organic": {
+          "$ref": "#/$defs/SearchPosition"
+        },
+        "page_one_directories": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Page One Directories",
+          "type": "array"
+        },
+        "page_one_peers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Page One Peers",
+          "type": "array"
+        },
+        "query": {
+          "title": "Query",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "maps",
+        "local_pack",
+        "organic",
+        "page_one_peers",
+        "page_one_directories"
+      ],
+      "title": "SearchRow",
+      "type": "object"
+    },
+    "ServiceObservation": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence_ref": {
+          "title": "Evidence Ref",
+          "type": "string"
+        },
+        "kind": {
+          "const": "same_day_service",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "evidence_ref",
+        "kind"
+      ],
+      "title": "ServiceObservation",
+      "type": "object"
+    },
+    "SiteFailure": {
+      "additionalProperties": false,
+      "properties": {
+        "exception_type": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Exception Type",
+          "type": "string"
+        },
+        "http_status": {
+          "anyOf": [
+            {
+              "maximum": 599,
+              "minimum": 100,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Http Status"
+        },
+        "redirect_target": {
+          "anyOf": [
+            {
+              "maxLength": 600,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Redirect Target"
+        }
+      },
+      "required": [
+        "exception_type"
+      ],
+      "title": "SiteFailure",
       "type": "object"
     },
     "SnapshotReference": {
@@ -5388,6 +5964,6 @@
     "report",
     "delivery_revision"
   ],
-  "title": "SearchTrust capability contracts 2.2.23 (reports 2.2.2/2.2.4/2.2.5/2.2.6/2.2.7/2.2.8/2.2.9/2.2.10/2.2.11/2.2.12/2.2.13/2.2.15/2.2.16/2.2.17/2.2.18, delivery v1/v2/v3)",
+  "title": "SearchTrust capability contracts 2.2.24 (reports 2.2.2/2.2.4/2.2.5/2.2.6/2.2.7/2.2.8/2.2.9/2.2.10/2.2.11/2.2.12/2.2.13/2.2.15/2.2.16/2.2.17/2.2.18/2.2.19, delivery v1/v2/v3)",
   "type": "object"
 }

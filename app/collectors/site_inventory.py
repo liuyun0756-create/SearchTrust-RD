@@ -51,9 +51,10 @@ class FirecrawlMapper(Protocol):
 
 
 class SiteInventoryCollectionError(RuntimeError):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, *, http_status=None) -> None:
         super().__init__(message)
         self.code = code
+        self.http_status = http_status
         self.user_message = message
 
 
@@ -175,6 +176,7 @@ class SiteInventoryCollector:
             raise SiteInventoryCollectionError(
                 "root_unreachable",
                 "The site homepage returned an HTTP error.",
+                http_status=root_response.status_code,
             )
         if self._exclude_system_page(initial_scope.root_url, root_response.final_url):
             raise SiteInventoryCollectionError("empty_inventory", SYSTEM_PAGE_EXCLUSION)

@@ -156,7 +156,7 @@ def prepare_landing_input(manifest, request):
     return AnalysisInputManifest.model_validate_json(canonical_json_bytes(raw)), request
 
 
-def extract_content(deep, *, city, business_name, snapshot_id, path, city_positions=None, percent_discounts=False):
+def extract_content(deep, *, city, business_name, snapshot_id, path, city_positions=None, percent_discounts=False, parsed_paths=None):
     """Positive observations only. No provider, file, clock, or mutable input."""
     found = {key: [] for key in METRICS}
     if not deep.html or not deep.text or len(deep.html) > 5_000_000:
@@ -172,6 +172,8 @@ def extract_content(deep, *, city, business_name, snapshot_id, path, city_positi
         tree = parse_html(deep.html, path, ParseBudget(SiteBusinessLimits()), **options)
         if city_positions is not None:
             city_positions.complete = not tree.dom_failed
+        if parsed_paths is not None and not tree.dom_failed:
+            parsed_paths.add(path)
     except (ValueError, TypeError, SiteBusinessError):
         return found
     def ancestors(node):
@@ -296,7 +298,7 @@ def extract_content(deep, *, city, business_name, snapshot_id, path, city_positi
     return found
 
 
-def build_landing_comparison(request, *, percent_discounts=False):
+def build_landing_comparison(request, *, percent_discounts=False, parsed_paths=None):
     from app.report_v22.evidence_adapters.site_counts import eligible_html
     from app.collectors.site_inventory_models import SITE_PAGE_TYPE_ORDER
     from app.report_v22.evidence_bindings import host
@@ -319,7 +321,7 @@ def build_landing_comparison(request, *, percent_discounts=False):
                     continue
                 deep_count += 1
                 found = extract_content(deep, city=city, business_name=name, snapshot_id=source.binding.snapshot_id,
-                    path=path + f'/selected_pages/{index}/deep_snapshot', percent_discounts=percent_discounts)
+                    path=path + f'/selected_pages/{index}/deep_snapshot', percent_discounts=percent_discounts, parsed_paths=parsed_paths)
                 for key in METRICS:
                     for evidence in found[key]:
                         if key == 'local_entities' and metrics[key]:

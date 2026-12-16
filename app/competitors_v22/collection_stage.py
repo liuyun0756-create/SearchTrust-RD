@@ -168,6 +168,7 @@ class CheckpointedCompetitorCollectionStage:
                         public_gbp_status=public.profile_status,
                         reviews_status=public.reviews_status,
                         site_inventory=site.inventory,
+                        site_failure=site.failure,
                         public_gbp=public.profile,
                         reviews=list(public.reviews),
                         limitations=item_limitations,

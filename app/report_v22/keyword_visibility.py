@@ -131,11 +131,12 @@ def _profile(request):
     return match[0] if match else None
 
 
-def assess_bound_profile(request, *, include_observed_url=False):
+def assess_bound_profile(request, *, include_observed_url=False, strict_branch=False):
     """Reuse P1-05's positive domain/phone gate, only on the bound GBP detail."""
     from app.preflight_v22.gbp_identity import assess_candidate, observations_from_site_selection, record_from_saved_mapping
     from app.preflight_v22.gbp_identity_models import GbpIdentityRequest
     from app.report_v22.business_identity_v2 import AlignmentIdentityV2
+    from app.report_v22.customer_report_version import RULESET as CUSTOMER_REPORT_RULESET
     from app.report_v22.site_business_facts import build_site_business_facts
     from app.report_v22.site_business_models import SiteBusinessFactsInput
     from app.report_v22.site_business_selection import select_site_business_candidates
@@ -158,9 +159,18 @@ def assess_bound_profile(request, *, include_observed_url=False):
     site = next((s for s in request.evidence_input.sources if s.kind == "site"), None)
     facts = build_site_business_facts(SiteBusinessFactsInput(context=dict(case_id=ctx.case_id,
         report_type="prospect", site_url=ctx.site_url, evaluated_at=ctx.evaluated_at), source=site,
-        limits=request.site_business_limits), resource_limits=True)
+        limits=request.site_business_limits), resource_limits=True,
+        ruleset_version=CUSTOMER_REPORT_RULESET if strict_branch else None)
     selection = select_site_business_candidates(facts, AlignmentIdentityV2(identity, ctx.target_market), request.site_gbp_alignment_limits)
     observations = observations_from_site_selection(facts, selection)
+    if strict_branch:
+        # A declared phone for the site business is a comparable branch fact.
+        # Other contact links may lead to different departments or tracking lines.
+        declared = {candidate.candidate_id for candidate in facts.candidates
+                    if candidate.field == "phone" and candidate.source_kind == "jsonld_property"}
+        comparable = [phone for phone in observations["phones"] if phone.source_ref.rsplit("/", 1)[-1] in declared]
+        if comparable:
+            observations["phones"] = comparable
     lookup = GbpIdentityRequest(case_ref=str(ctx.case_id), site_url=ctx.site_url, country_code=identity.country_code,
         target_market=ctx.target_market, evaluated_at=ctx.evaluated_at,
         phones=observations["phones"], names=observations["names"], saved_records=[record])
@@ -169,6 +179,21 @@ def assess_bound_profile(request, *, include_observed_url=False):
         return None
     keys = {k.kind:k.value for k in source.payload.record.observed_entity_keys}
     if not any(keys.get(k.kind) == k.value for k in ref.entity_keys):
+        return None
+    if strict_branch:
+        from app.preflight_v22.gbp_identity import canonical_host
+        from app.report_v22.site_gbp_comparators import compare_phones
+
+        owned_phone_conflict = record.phone and any(
+            compare_phones(phone.value, record.phone, identity.country_code).state == "mismatch"
+            for phone in lookup.phones if canonical_host(str(phone.page_url)) == canonical_host(str(ctx.site_url))
+        )
+    else:
+        owned_phone_conflict = False
+    if strict_branch and (
+            owned_phone_conflict or not evaluation.current or evaluation.domain_match is False or evaluation.phone_match is False
+            or not any(k.kind in {"cid", "place_id"} and keys.get(k.kind) == k.value for k in ref.entity_keys)
+            or any(k.kind in keys and keys[k.kind] != k.value for k in ref.entity_keys)):
         return None
     branch = identity.selected_branch_ref
     if not branch or branch not in {*keys.values(), *(f"{k}:{v}" for k,v in keys.items())}:
@@ -184,7 +209,7 @@ def _branch_match(record, keys):
     return None
 
 
-def build_keyword_visibility(request, *, record_read_limits=False):
+def build_keyword_visibility(request, *, record_read_limits=False, bound_profile=None):
     """Read only bound normalized first-page records, never observation prose."""
     from app.report_v22.evidence_bindings import host
     from app.report_v22.search_relevance import organic_scope_supported
@@ -192,7 +217,7 @@ def build_keyword_visibility(request, *, record_read_limits=False):
     ctx = request.evidence_input.context
     source = next((s for s in request.evidence_input.sources if s.kind == "serp"), None)
     ready = source is not None and source.binding.health_status == "healthy" and source.binding.identity_match_status == "matched"
-    profile = _profile(request) if ready else None
+    profile = (_profile(request) if bound_profile is None else bound_profile) if ready else None
     rows = []
     for index, query in enumerate(ctx.queries):
         prefix = f"/payload/query_runs/{index}"

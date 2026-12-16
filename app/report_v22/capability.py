@@ -127,12 +127,16 @@ from app.report_v22.identity_inheritance_contract import (
     RULESET as INHERITED_RULESET, IdentityInheritance,
 )
 from app.report_v22.customer_report_version import (
+    CUSTOMER_VERSIONS, NARRATIVE_RULESET, NARRATIVE_MANIFEST, NARRATIVE_REPORT,
     RULESET as CUSTOMER_REPORT_RULESET, MANIFEST_SCHEMA as CUSTOMER_REPORT_MANIFEST, REPORT_SCHEMA as CUSTOMER_REPORT,
 )
 
 
+from app.report_v22.customer_narrative import CustomerNarrative
+
+
 class AnalysisInputManifest(StrictModel):
-    schema_version: Literal["v22_analysis_input_v1", "v22_analysis_input_v2", "v22_analysis_input_v3", "v22_analysis_input_v4", "v22_analysis_input_v5", "v22_analysis_input_v6", "v22_analysis_input_v7", "v22_analysis_input_v8", "v22_analysis_input_v10", "v22_analysis_input_v11", "v22_analysis_input_v12", "v22_analysis_input_v13"]
+    schema_version: Literal["v22_analysis_input_v1", "v22_analysis_input_v2", "v22_analysis_input_v3", "v22_analysis_input_v4", "v22_analysis_input_v5", "v22_analysis_input_v6", "v22_analysis_input_v7", "v22_analysis_input_v8", "v22_analysis_input_v10", "v22_analysis_input_v11", "v22_analysis_input_v12", "v22_analysis_input_v13", "v22_analysis_input_v14"]
     id: UUID
     job_id: UUID
     user_id: UUID
@@ -170,7 +174,7 @@ class AnalysisInputManifest(StrictModel):
     @property
     def has_customer_reviews(self):
         return self.ruleset_version == REVIEWS_RULESET or (
-            self.ruleset_version == CUSTOMER_REPORT_RULESET
+            self.ruleset_version in CUSTOMER_VERSIONS
             and any(source.source_kind == "public_gbp" and source.schema_version == REVIEWS_SNAPSHOT for source in self.snapshots)
         )
 
@@ -195,8 +199,9 @@ class AnalysisInputManifest(StrictModel):
     def validate_binding(self):
         inherits = self.identity_inheritance is not None
         versions = {INHERITED_RULESET: INHERITED_MANIFEST, REVIEWS_RULESET: REVIEWS_MANIFEST}
-        customer_report = self.ruleset_version == CUSTOMER_REPORT_RULESET
-        if (customer_report != (self.schema_version == CUSTOMER_REPORT_MANIFEST)
+        customer_report = self.ruleset_version in CUSTOMER_VERSIONS
+        if (customer_report != (self.schema_version in {CUSTOMER_REPORT_MANIFEST, NARRATIVE_MANIFEST})
+                or customer_report and self.schema_version != CUSTOMER_VERSIONS[self.ruleset_version][0]
                 or customer_report != (self.customer_report_base_ruleset is not None)
                 or not customer_report and "customer_report_base_ruleset" in self.model_fields_set
                 or customer_report and self.customer_report_base_ruleset not in REVIEWS_BASE_RULESETS
@@ -510,7 +515,7 @@ def inheritance_schema(schema):
                 "identity_inheritance": {"type": "object", "properties": {"base_ruleset": {"enum": allowed}}},
             }},
         }}, {"properties": {
-            "schema_version": {"const": CUSTOMER_REPORT},
+            "schema_version": {"enum": [CUSTOMER_REPORT, NARRATIVE_REPORT]},
             "input_manifest": {"type": "object", "required": ["customer_report_base_ruleset"], "properties": {
                 "customer_report_base_ruleset": {"enum": allowed},
             }},
@@ -529,15 +534,18 @@ def inheritance_schema(schema):
             block["if"]["properties"]["schema_version"]["enum"].append(report)
         schema["if"]["properties"]["schema_version"]["enum"].append(report)
         schema["then"]["if"]["properties"]["input_manifest"]["properties"]["ruleset_version"]["enum"].append(ruleset)
-    for block in delivery_blocks:
-        block["if"]["properties"]["schema_version"]["enum"].append(CUSTOMER_REPORT)
-    schema["if"]["properties"]["schema_version"]["enum"].append(CUSTOMER_REPORT)
-    schema["then"]["if"]["properties"]["input_manifest"]["properties"]["ruleset_version"]["enum"].append(CUSTOMER_REPORT_RULESET)
-    schema["allOf"].append({"if": {"properties": {"schema_version": {"const": CUSTOMER_REPORT}}},
-        "then": {"properties": {"input_manifest": {"type": "object", "required": ["customer_report_base_ruleset"],
-            "properties": {"customer_report_base_ruleset": {"type": "string"},
-                           "ruleset_version": {"const": CUSTOMER_REPORT_RULESET},
-                           "schema_version": {"const": CUSTOMER_REPORT_MANIFEST}}}}}})
+    for ruleset, (manifest, report) in CUSTOMER_VERSIONS.items():
+        for block in delivery_blocks:
+            block["if"]["properties"]["schema_version"]["enum"].append(report)
+        schema["if"]["properties"]["schema_version"]["enum"].append(report)
+        schema["then"]["if"]["properties"]["input_manifest"]["properties"]["ruleset_version"]["enum"].append(ruleset)
+        schema["allOf"].append({"if": {"properties": {"schema_version": {"const": report}}},
+            "then": {"properties": {"input_manifest": {"type": "object", "required": ["customer_report_base_ruleset"],
+                "properties": {"customer_report_base_ruleset": {"type": "string"},
+                               "ruleset_version": {"const": ruleset}, "schema_version": {"const": manifest}}}}}})
+    schema["allOf"].append({"if": {"properties": {"schema_version": {"const": NARRATIVE_REPORT}}},
+        "then": {"required": ["customer_narrative"], "properties": {"customer_narrative": {"type": "object"}}},
+        "else": {"not": {"required": ["customer_narrative"]}}})
     return schema
 
 
@@ -580,7 +588,7 @@ class CapabilityReport(StrictModel):
             "type": "object", "not": {"anyOf": [{"properties": {name: {}}, "required": [name]} for name in ("kind", "status", "coverage")]}
         }}}}
     }))
-    schema_version: Literal["2.2.2", "2.2.4", "2.2.5", "2.2.6", "2.2.7", "2.2.8", "2.2.9", "2.2.10", "2.2.11", "2.2.12", "2.2.13", "2.2.15", "2.2.16", "2.2.17", "2.2.18"]
+    schema_version: Literal["2.2.2", "2.2.4", "2.2.5", "2.2.6", "2.2.7", "2.2.8", "2.2.9", "2.2.10", "2.2.11", "2.2.12", "2.2.13", "2.2.15", "2.2.16", "2.2.17", "2.2.18", "2.2.19"]
     id: UUID
     report_type: Literal["prospect", "verified_execution"]
     version: int = Field(ge=1)
@@ -596,6 +604,7 @@ class CapabilityReport(StrictModel):
     possible_reasons: PossibleReasons | None = None
     local_entity_coverage: LocalEntityCoverage | None = None
     action_advice: list[ActionAdvice] | None = Field(default=None, max_length=1000)
+    customer_narrative: CustomerNarrative | None = None
     contact_checks: list[ContactCheck] | None = Field(default=None, max_length=5)
     action_state: Literal["actions_supported", "insufficient_basis"]
     action_candidates: list[CapabilityAction] | None = Field(default=None, max_length=1000)
@@ -609,6 +618,8 @@ class CapabilityReport(StrictModel):
     def preserve_historical_bytes(self, handler):
         result = handler(self)
         # Adding optional metadata must not change historical report digests.
+        if self.customer_narrative is None:
+            result.pop("customer_narrative", None)
         if self.action_advice is None:
             result.pop("action_advice", None)
         if self.local_entity_coverage is None:
@@ -634,8 +645,12 @@ class CapabilityReport(StrictModel):
         manifest = self.input_manifest
         inherits = manifest.identity_inheritance is not None
         reviews = manifest.has_customer_reviews
-        customer_report = manifest.ruleset_version == CUSTOMER_REPORT_RULESET
-        if customer_report != (self.schema_version == CUSTOMER_REPORT):
+        customer_report = manifest.ruleset_version in CUSTOMER_VERSIONS
+        if ((self.schema_version == NARRATIVE_REPORT) != (self.customer_narrative is not None)
+                or self.schema_version != NARRATIVE_REPORT and "customer_narrative" in self.model_fields_set):
+            raise ValueError("customer narrative requires v24")
+        if (customer_report != (self.schema_version in {CUSTOMER_REPORT, NARRATIVE_REPORT})
+                or customer_report and self.schema_version != CUSTOMER_VERSIONS[manifest.ruleset_version][1]):
             raise ValueError("customer report version mismatch")
         if not customer_report and (inherits != (self.schema_version in {INHERITED_REPORT, REVIEWS_REPORT})
                 or (self.schema_version == REVIEWS_REPORT) != reviews):
@@ -964,7 +979,7 @@ class DeliveryRevision(StrictModel):
         report = CapabilityReport.model_validate(report)
         manifest = report.input_manifest
         v3 = self.schema_version == "v22_delivery_revision_v3"
-        if v3 != (report.schema_version in {"2.2.7", "2.2.8", "2.2.9", "2.2.10", "2.2.11", "2.2.12", "2.2.13", "2.2.15", INHERITED_REPORT, REVIEWS_REPORT, CUSTOMER_REPORT}):
+        if v3 != (report.schema_version in {"2.2.7", "2.2.8", "2.2.9", "2.2.10", "2.2.11", "2.2.12", "2.2.13", "2.2.15", INHERITED_REPORT, REVIEWS_REPORT, CUSTOMER_REPORT, NARRATIVE_REPORT}):
             raise ValueError("v12 report requires revision v3")
         if self.schema_version == "v22_delivery_revision_v2" and report.schema_version not in {"2.2.5", "2.2.6"}:
             raise ValueError("visibility edits require labelled findings")
