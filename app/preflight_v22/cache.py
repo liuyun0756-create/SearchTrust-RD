@@ -21,7 +21,7 @@ class PreflightCache:
     # Identity search now includes an observed phone. Do not replay name-only
     # matches created before that change after a deployment.
     # Address-only Maps results no longer become business candidates.
-    CACHE_VERSION = "v4"
+    CACHE_VERSION = "v5"
 
     def __init__(self, redis: Any | None, *, prefix: str, ttl_seconds: int) -> None:
         self.redis = redis

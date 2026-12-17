@@ -349,6 +349,9 @@ def build_public_capability_report(manifest: AnalysisInputManifest | dict, value
             from app.report_v22.capability_priority import apply_priority
             apply_priority(raw, manifest)
         finish_presentation(raw, manifest)
+        if manifest.ruleset_version in {NARRATIVE_RULESET, INDUSTRY_RULESET}:
+            from app.report_v22.public_presentation import bounded_limits
+            raw["limitations"] = bounded_limits(raw["limitations"])
         if manifest.content_ruleset == ACTION_ADVICE_RULESET:
             raw["action_advice"] = build_action_advice(raw, request)
         if manifest.ruleset_version in CUSTOMER_VERSIONS:

@@ -15,3 +15,9 @@ def profile_id(country, terms):
     ):
         return "plumbing_hvac"
     return "generic"
+
+
+def supports_industry(request):
+    """Opt-in is per account, but generic scopes still use the v24 workflow."""
+    return profile_id(request.target_market.country_code,
+                      [re.sub(r"[-_/]+", " ", request.primary_service)]) == "plumbing_hvac"

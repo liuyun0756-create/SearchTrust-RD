@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Protocol
 from uuid import UUID
 
+from app.industry_profiles.catalog import supports_industry
 from app.api.v2.competitor_models import CompetitorDiscoveryRequest, CompetitorDiscoveryResult
 from app.collectors.serp_market_models import SerpMarketContext, SerpMarketSnapshot
 from app.competitors_v22.candidates import rank_competitor_candidates
@@ -142,7 +143,7 @@ class CompetitorDiscoveryService:
             primary_service=request.primary_service,
             target_market=request.target_market,
             supplemental_website_urls=supplemental_urls,
-            industry=request.industry_v26,
+            industry=request.industry_v26 and supports_industry(request),
         )
         candidate_digest = request_digest(
             {
