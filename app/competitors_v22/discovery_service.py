@@ -142,6 +142,7 @@ class CompetitorDiscoveryService:
             primary_service=request.primary_service,
             target_market=request.target_market,
             supplemental_website_urls=supplemental_urls,
+            industry=request.industry_v26,
         )
         candidate_digest = request_digest(
             {

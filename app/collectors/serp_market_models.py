@@ -14,8 +14,10 @@ from app.report_v22.models import StrictModel, TargetMarket
 
 SERP_QUERY_MIN = 3
 SERP_QUERY_MAX = 5
-SERP_CALLS_PER_QUERY = 2
 SERP_LOGICAL_CALL_LIMIT = 10
+INDUSTRY_QUERY_MAX = 10
+SERP_CALLS_PER_QUERY = 2
+INDUSTRY_CALL_LIMIT = 20
 SERP_PROVIDER_ATTEMPT_LIMIT_PER_CALL = 3
 SERP_RESULT_LIMIT_PER_TYPE = 20
 SERP_MAP_ZOOM = 14
@@ -36,7 +38,7 @@ SerpCategory = Annotated[str, Field(min_length=1, max_length=240)]
 
 class SerpMarketContext(StrictModel):
     target_market: TargetMarket
-    queries: list[str] = Field(min_length=SERP_QUERY_MIN, max_length=SERP_QUERY_MAX)
+    queries: list[str] = Field(min_length=SERP_QUERY_MIN, max_length=INDUSTRY_QUERY_MAX)
     device: SearchDevice = "mobile"
     language: str = Field(default="en", min_length=2, max_length=12, pattern=r"^[A-Za-z0-9-]+$")
 
@@ -164,7 +166,7 @@ class SerpMarketResultRecord(StrictModel):
 
 
 class SerpQueryRun(StrictModel):
-    query_index: int = Field(ge=1, le=SERP_QUERY_MAX)
+    query_index: int = Field(ge=1, le=INDUSTRY_QUERY_MAX)
     query: str = Field(min_length=1, max_length=300)
     maps_call: SerpCallRecord
     google_call: SerpCallRecord
@@ -208,16 +210,18 @@ class SerpQueryRun(StrictModel):
 
 
 class SerpMarketBudget(StrictModel):
-    logical_call_limit: Literal[10] = SERP_LOGICAL_CALL_LIMIT
-    logical_calls_planned: int = Field(ge=6, le=SERP_LOGICAL_CALL_LIMIT)
-    logical_calls_used: int = Field(ge=0, le=SERP_LOGICAL_CALL_LIMIT)
-    provider_attempt_limit: int = Field(ge=18, le=30)
-    provider_attempts: int = Field(ge=0, le=30)
-    checkpoint_hits: int = Field(ge=0, le=SERP_LOGICAL_CALL_LIMIT)
+    logical_call_limit: Literal[10, 20] = 10
+    logical_calls_planned: int = Field(ge=6, le=INDUSTRY_CALL_LIMIT)
+    logical_calls_used: int = Field(ge=0, le=INDUSTRY_CALL_LIMIT)
+    provider_attempt_limit: int = Field(ge=18, le=60)
+    provider_attempts: int = Field(ge=0, le=60)
+    checkpoint_hits: int = Field(ge=0, le=INDUSTRY_CALL_LIMIT)
     location_resolution_calls: int = Field(ge=0, le=1)
 
     @model_validator(mode="after")
     def validate_budget(self) -> "SerpMarketBudget":
+        if self.logical_call_limit != (20 if self.logical_calls_planned > 10 else 10):
+            raise ValueError("unexpected market budget")
         if self.logical_calls_planned % SERP_CALLS_PER_QUERY:
             raise ValueError("logical call plan must contain complete query pairs")
         if self.logical_calls_used > self.logical_calls_planned:
@@ -233,7 +237,7 @@ class SerpMarketBudget(StrictModel):
 
 class SerpResultCount(StrictModel):
     result_type: SerpResultType
-    count: int = Field(ge=0, le=SERP_QUERY_MAX * SERP_RESULT_LIMIT_PER_TYPE)
+    count: int = Field(ge=0, le=INDUSTRY_QUERY_MAX * SERP_RESULT_LIMIT_PER_TYPE)
 
 
 class SerpMarketSnapshot(StrictModel):
@@ -246,13 +250,13 @@ class SerpMarketSnapshot(StrictModel):
     language: str = Field(min_length=2, max_length=12, pattern=r"^[A-Za-z0-9-]+$")
     country_code: str = Field(min_length=2, max_length=2, pattern=r"^[A-Z]{2}$")
     maps_zoom: Literal[14] = SERP_MAP_ZOOM
-    queries: list[str] = Field(min_length=SERP_QUERY_MIN, max_length=SERP_QUERY_MAX)
+    queries: list[str] = Field(min_length=SERP_QUERY_MIN, max_length=INDUSTRY_QUERY_MAX)
     query_runs: list[SerpQueryRun] = Field(
         min_length=SERP_QUERY_MIN,
-        max_length=SERP_QUERY_MAX,
+        max_length=INDUSTRY_QUERY_MAX,
     )
     result_counts: list[SerpResultCount] = Field(min_length=3, max_length=3)
-    complete_query_count: int = Field(ge=SERP_QUERY_MIN, le=SERP_QUERY_MAX)
+    complete_query_count: int = Field(ge=SERP_QUERY_MIN, le=INDUSTRY_QUERY_MAX)
     budget: SerpMarketBudget
     limitations: list[SerpLimitation] = Field(default_factory=list, max_length=100)
 

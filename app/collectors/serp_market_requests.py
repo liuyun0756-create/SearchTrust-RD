@@ -9,9 +9,9 @@ from pydantic import Field, model_validator
 from app.api.v2.models import AnalyzeRequest
 from app.collectors.serp_market_models import (
     SERP_CALLS_PER_QUERY,
-    SERP_LOGICAL_CALL_LIMIT,
+    INDUSTRY_CALL_LIMIT,
     SERP_MAP_ZOOM,
-    SERP_QUERY_MAX,
+    INDUSTRY_QUERY_MAX, SERP_QUERY_MAX,
     SERP_QUERY_MIN,
     SearchDevice,
     SerpEngine,
@@ -30,7 +30,7 @@ class SerpSearchPlanError(ValueError):
 class SerpPlannedCall(StrictModel):
     call_id: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
     request_digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
-    query_index: int = Field(ge=1, le=SERP_QUERY_MAX)
+    query_index: int = Field(ge=1, le=INDUSTRY_QUERY_MAX)
     query: str = Field(min_length=1, max_length=300)
     engine: SerpEngine
     result_types: list[SerpResultType] = Field(min_length=1, max_length=2)
@@ -54,8 +54,8 @@ class SerpSearchPlan(StrictModel):
     device: SearchDevice
     language: str = Field(min_length=2, max_length=12, pattern=r"^[A-Za-z0-9-]+$")
     country_code: str = Field(min_length=2, max_length=2, pattern=r"^[A-Z]{2}$")
-    queries: list[str] = Field(min_length=SERP_QUERY_MIN, max_length=SERP_QUERY_MAX)
-    calls: list[SerpPlannedCall] = Field(min_length=6, max_length=SERP_LOGICAL_CALL_LIMIT)
+    queries: list[str] = Field(min_length=SERP_QUERY_MIN, max_length=INDUSTRY_QUERY_MAX)
+    calls: list[SerpPlannedCall] = Field(min_length=6, max_length=INDUSTRY_CALL_LIMIT)
 
     @model_validator(mode="after")
     def validate_plan(self) -> "SerpSearchPlan":
@@ -152,10 +152,11 @@ def build_serp_search_plan(
     target_point: SerpTargetPoint,
     device: SearchDevice = "mobile",
     language: str = "en",
+    extended: bool = False,
 ) -> SerpSearchPlan:
     normalized_queries = [query.strip() for query in queries]
-    if not SERP_QUERY_MIN <= len(normalized_queries) <= SERP_QUERY_MAX:
-        raise SerpSearchPlanError("SERP requires three to five queries")
+    if not SERP_QUERY_MIN <= len(normalized_queries) <= (INDUSTRY_QUERY_MAX if extended else SERP_QUERY_MAX):
+        raise SerpSearchPlanError("SERP requires three to ten queries" if extended else "SERP requires three to five queries")
     if any(not query or len(query) > 300 for query in normalized_queries):
         raise SerpSearchPlanError("SERP queries must be non-empty and bounded")
     if len({query.casefold() for query in normalized_queries}) != len(normalized_queries):
@@ -172,7 +173,7 @@ def build_serp_search_plan(
         for index, query in enumerate(normalized_queries, start=1)
         for engine in ("google_maps", "google")
     ]
-    if len(calls) > SERP_LOGICAL_CALL_LIMIT:
+    if len(calls) > INDUSTRY_CALL_LIMIT:
         raise SerpSearchPlanError("SERP logical call budget exceeded")
     return SerpSearchPlan(
         schema_version="serp_search_plan_v1",

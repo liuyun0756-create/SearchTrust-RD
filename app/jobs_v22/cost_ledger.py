@@ -131,9 +131,12 @@ class JobCostLedger:
         operation: CostOperation,
         *,
         claim_id: UUID | None = None,
+        market_terms: int = 5,
     ) -> CostClaim:
         provider = OPERATION_PROVIDER[operation]
         limit = OPERATION_LIMITS[operation]
+        if operation == 'serpapi_market_search' and 5 < market_terms <= 10:
+            limit = market_terms * 2 * 3  # two channels, up to three provider attempts each
         requested_id = claim_id or uuid4()
 
         def mutate(state: CostLedgerState, now: datetime):

@@ -1,0 +1,26 @@
+{
+  "revision": 1,
+  "generic": {
+    "defaultMode": "unknown",
+    "pageSignals": ["credentials","discount","case_study","service_price"],
+    "intent": "local",
+    "platforms": ["Yelp","BBB"],
+    "lines": []
+  },
+  "plumbing_hvac": {
+    "countries": ["US","CA"],
+    "defaultMode": "service_area",
+    "intent": "urgent_mobile",
+    "platforms": ["Yelp","Angi","HomeAdvisor","BBB","Nextdoor","Thumbtack"],
+    "regionalPlatforms": {"CA":["HomeStars"]},
+    "lines": [
+      {"id":"plumbing","head":"Plumber","signals":["plumber","plumbing","plomberie","plombier","repiping","drain cleaning"],
+       "services":["water heater repair","drain cleaning","repiping","plumbing repair","emergency plumber","water heater installation","tankless water heater","sewer line repair","leak detection","toilet repair","garbage disposal","sump pump"]},
+      {"id":"hvac","head":"HVAC contractor","signals":["hvac","air conditioning","heating","furnace","heat pump","climatisation","chauffage","ac repair"],
+       "services":["AC repair","furnace repair","AC installation","duct cleaning","heat pump repair","HVAC maintenance"]}
+    ],
+    "pageSignals":["credentials","insurance","emergency","discount","financing","service_price","service_area","case_study"],
+    "blockedClaims":["guaranteed rankings","guaranteed calls","verified license","guaranteed warranty"]
+  },
+  "serviceMap":{"local_edge":"GBP optimization","category_gap":"GBP optimization","review_market":"Review growth","organic_gap":"Service pages","city_gap":"City pages","restore_site":"Technical fixes","align_public_gbp":"Citation cleanup","improve_page_titles":"Service pages"}
+}

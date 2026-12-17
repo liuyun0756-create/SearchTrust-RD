@@ -68,6 +68,7 @@ class DiscoveryVerifier(Protocol):
 def analysis_discovery_input_digest(request: AnalyzeRequest) -> str:
     discovery_request = CompetitorDiscoveryRequest(
         case_id=request.case_id,
+        industry_v26=len(request.queries) > 5,
         business_identity=request.business_identity,
         primary_service=request.primary_service,
         target_market=request.target_market,

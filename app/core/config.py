@@ -125,6 +125,7 @@ class Settings(BaseSettings):
     V22_TARGET_KEYWORDS_ENABLED: bool = False
     V22_GBP_COMPARISON_ENABLED: bool = False
     V22_CUSTOMER_GBP_REVIEWS_ENABLED: bool = False
+    V26_ACCOUNT_IDS: str = ""
     V22_CUSTOMER_NARRATIVE_ENABLED: bool = False
     V22_LANDING_PAGE_COMPARISON_ENABLED: bool = False
     V22_COMPARISON_REASONS_ENABLED: bool = False

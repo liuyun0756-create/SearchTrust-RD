@@ -80,7 +80,7 @@
           "items": {
             "type": "string"
           },
-          "maxItems": 5,
+          "maxItems": 10,
           "minItems": 3,
           "title": "Queries",
           "type": "array"
@@ -1949,7 +1949,8 @@
           "enum": [
             "matched_gbp_category",
             "site_title",
-            "site_h1"
+            "site_h1",
+            "site_service_link"
           ],
           "title": "Source",
           "type": "string"

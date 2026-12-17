@@ -38,6 +38,8 @@ def variants():
         (promote_public_manifest(local[0]), local[1]),
         (promote_public_manifest(review_input[0], narrative=True), review_input[1]),
         (promote_public_manifest(local[0], narrative=True), local[1]),
+        (promote_public_manifest(review_input[0], narrative=True, industry=True), review_input[1]),
+        (promote_public_manifest(local[0], narrative=True, industry=True), local[1]),
     )
 
 

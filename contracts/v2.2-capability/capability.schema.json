@@ -407,7 +407,7 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "maxItems": 5,
+              "maxItems": 10,
               "minItems": 3,
               "type": "array"
             },
@@ -459,7 +459,8 @@
             "v22_analysis_input_v11",
             "v22_analysis_input_v12",
             "v22_analysis_input_v13",
-            "v22_analysis_input_v14"
+            "v22_analysis_input_v14",
+            "v22_analysis_input_v15"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -1253,7 +1254,8 @@
                   "schema_version": {
                     "enum": [
                       "2.2.18",
-                      "2.2.19"
+                      "2.2.19",
+                      "2.2.20"
                     ]
                   }
                 }
@@ -1334,7 +1336,8 @@
                   "schema_version": {
                     "enum": [
                       "2.2.18",
-                      "2.2.19"
+                      "2.2.19",
+                      "2.2.20"
                     ]
                   }
                 }
@@ -1423,7 +1426,8 @@
                   "schema_version": {
                     "enum": [
                       "2.2.18",
-                      "2.2.19"
+                      "2.2.19",
+                      "2.2.20"
                     ]
                   }
                 }
@@ -1515,7 +1519,8 @@
                   "schema_version": {
                     "enum": [
                       "2.2.18",
-                      "2.2.19"
+                      "2.2.19",
+                      "2.2.20"
                     ]
                   }
                 }
@@ -1610,7 +1615,8 @@
                   "schema_version": {
                     "enum": [
                       "2.2.18",
-                      "2.2.19"
+                      "2.2.19",
+                      "2.2.20"
                     ]
                   }
                 }
@@ -1708,7 +1714,8 @@
                   "schema_version": {
                     "enum": [
                       "2.2.18",
-                      "2.2.19"
+                      "2.2.19",
+                      "2.2.20"
                     ]
                   }
                 }
@@ -1940,6 +1947,7 @@
                   "2.2.15",
                   "2.2.16",
                   "2.2.17",
+                  "2.2.20",
                   "2.2.18",
                   "2.2.19"
                 ]
@@ -1994,6 +2002,7 @@
                   "2.2.15",
                   "2.2.16",
                   "2.2.17",
+                  "2.2.20",
                   "2.2.18",
                   "2.2.19"
                 ]
@@ -2055,6 +2064,36 @@
                 },
                 "required": [
                   "identity_inheritance"
+                ],
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "schema_version": {
+                "const": "2.2.20"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "input_manifest": {
+                "properties": {
+                  "customer_report_base_ruleset": {
+                    "type": "string"
+                  },
+                  "ruleset_version": {
+                    "const": "v22_capability_public_v26"
+                  },
+                  "schema_version": {
+                    "const": "v22_analysis_input_v15"
+                  }
+                },
+                "required": [
+                  "customer_report_base_ruleset"
                 ],
                 "type": "object"
               }
@@ -2132,7 +2171,10 @@
           "if": {
             "properties": {
               "schema_version": {
-                "const": "2.2.19"
+                "enum": [
+                  "2.2.19",
+                  "2.2.20"
+                ]
               }
             }
           },
@@ -2210,6 +2252,7 @@
               "2.2.15",
               "2.2.16",
               "2.2.17",
+              "2.2.20",
               "2.2.18",
               "2.2.19"
             ]
@@ -2439,7 +2482,8 @@
             "2.2.16",
             "2.2.17",
             "2.2.18",
-            "2.2.19"
+            "2.2.19",
+            "2.2.20"
           ],
           "title": "Schema Version",
           "type": "string"
@@ -2520,6 +2564,7 @@
                     "v22_capability_public_v20",
                     "v22_capability_public_v21",
                     "v22_capability_public_v22",
+                    "v22_capability_public_v26",
                     "v22_capability_public_v23",
                     "v22_capability_public_v24"
                   ]
@@ -2788,6 +2833,17 @@
         "customer_profile": {
           "$ref": "#/$defs/CustomerProfile"
         },
+        "industry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IndustryComparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "page_issues": {
           "items": {
             "$ref": "#/$defs/PageIssue"
@@ -2850,7 +2906,7 @@
           "items": {
             "$ref": "#/$defs/SearchRow"
           },
-          "maxItems": 5,
+          "maxItems": 10,
           "title": "Search Rows",
           "type": "array"
         }
@@ -3797,6 +3853,124 @@
       "title": "ImplementationReference",
       "type": "object"
     },
+    "IndustryComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "extra_categories": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Extra Categories",
+          "type": "array"
+        },
+        "mode_hint": {
+          "enum": [
+            "unknown",
+            "service_area"
+          ],
+          "title": "Mode Hint",
+          "type": "string"
+        },
+        "page_signals": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Page Signals",
+          "type": "array"
+        },
+        "profile": {
+          "enum": [
+            "generic",
+            "plumbing_hvac"
+          ],
+          "title": "Profile",
+          "type": "string"
+        },
+        "replies": {
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Replies",
+          "type": "array"
+        },
+        "revision": {
+          "const": 1,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "services": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Services",
+          "type": "object"
+        },
+        "signals": {
+          "items": {
+            "additionalProperties": {
+              "$ref": "#/$defs/IndustrySignal"
+            },
+            "type": "object"
+          },
+          "title": "Signals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "profile",
+        "revision",
+        "mode_hint",
+        "services",
+        "page_signals",
+        "signals",
+        "extra_categories",
+        "replies"
+      ],
+      "title": "IndustryComparison",
+      "type": "object"
+    },
+    "IndustrySignal": {
+      "additionalProperties": false,
+      "properties": {
+        "checked": {
+          "title": "Checked",
+          "type": "integer"
+        },
+        "evidence_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence Refs",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "observed",
+            "not_seen",
+            "not_assessed"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "checked",
+        "evidence_refs"
+      ],
+      "title": "IndustrySignal",
+      "type": "object"
+    },
     "KeywordAssessment": {
       "additionalProperties": false,
       "properties": {
@@ -3811,7 +3985,7 @@
           "type": "string"
         },
         "checked_keywords": {
-          "maximum": 5,
+          "maximum": 10,
           "minimum": 0,
           "title": "Checked Keywords",
           "type": "integer"
@@ -3823,7 +3997,7 @@
           "type": "string"
         },
         "observed_keywords": {
-          "maximum": 5,
+          "maximum": 10,
           "minimum": 0,
           "title": "Observed Keywords",
           "type": "integer"
@@ -3843,7 +4017,7 @@
           "title": "Ratio"
         },
         "total_keywords": {
-          "maximum": 5,
+          "maximum": 10,
           "minimum": 3,
           "title": "Total Keywords",
           "type": "integer"
@@ -4106,7 +4280,7 @@
           "items": {
             "$ref": "#/$defs/KeywordRow"
           },
-          "maxItems": 5,
+          "maxItems": 10,
           "minItems": 3,
           "title": "Rows",
           "type": "array"
@@ -5964,6 +6138,6 @@
     "report",
     "delivery_revision"
   ],
-  "title": "SearchTrust capability contracts 2.2.24 (reports 2.2.2/2.2.4/2.2.5/2.2.6/2.2.7/2.2.8/2.2.9/2.2.10/2.2.11/2.2.12/2.2.13/2.2.15/2.2.16/2.2.17/2.2.18/2.2.19, delivery v1/v2/v3)",
+  "title": "SearchTrust capability contracts 2.2.25 (reports 2.2.2/2.2.4/2.2.5/2.2.6/2.2.7/2.2.8/2.2.9/2.2.10/2.2.11/2.2.12/2.2.13/2.2.15/2.2.16/2.2.17/2.2.18/2.2.19/2.2.20, delivery v1/v2/v3)",
   "type": "object"
 }

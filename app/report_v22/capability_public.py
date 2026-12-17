@@ -11,7 +11,7 @@ from app.report_v22.action_advice import RULESET as ACTION_ADVICE_RULESET, build
 from app.report_v22.action_models import PublicActionPlanInput
 from app.report_v22.actions import select_public_action_skeletons
 from app.report_v22.customer_review_sample import RULESET as REVIEWS_RULESET, REPORT_SCHEMA as REVIEWS_REPORT
-from app.report_v22.customer_report_version import CUSTOMER_VERSIONS, NARRATIVE_RULESET, RULESET as CUSTOMER_REPORT_RULESET
+from app.report_v22.customer_report_version import CUSTOMER_VERSIONS, INDUSTRY_RULESET, NARRATIVE_RULESET, RULESET as CUSTOMER_REPORT_RULESET
 from app.report_v22.capability import AnalysisInputManifest, CapabilityReport, instant
 from app.report_v22.findings import build_public_findings
 from app.report_v22.findings_models import PublicFindingsInput
@@ -290,7 +290,7 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
             limits.extend(unchecked_limits(result.rule_evaluations))
         else:
             limits.extend(unchecked)
-        narrative_paths = set() if manifest.ruleset_version == NARRATIVE_RULESET else None
+        narrative_paths = set() if manifest.ruleset_version in {NARRATIVE_RULESET, INDUSTRY_RULESET} else None
         raw = dict(schema_version="2.2.15" if manifest.content_ruleset == ACTION_ADVICE_RULESET else "2.2.13" if manifest.content_ruleset == LOCAL_ENTITY_RULESET else "2.2.12" if manifest.content_ruleset == REASONS_RULESET else "2.2.11" if manifest.content_ruleset == LANDING_RULESET else "2.2.10" if manifest.content_ruleset in {GBP_COMPARISON_RULESET, LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET} else "2.2.9" if manifest.content_ruleset in {KEYWORD_RULESET, GBP_COMPARISON_RULESET, LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET} else "2.2.8" if manifest.content_ruleset == IDENTITY_RULESET else "2.2.7" if manifest.content_ruleset == LABELLED_RULESET else "2.2.6" if opening_hours else "2.2.5" if labelled else "2.2.4" if manifest.content_schema in {"v22_analysis_input_v2", "v22_analysis_input_v3", "v22_analysis_input_v4", "v22_analysis_input_v5", "v22_analysis_input_v6", "v22_analysis_input_v7", "v22_analysis_input_v8", "v22_analysis_input_v10"} else "2.2.2", id=str(manifest.job_id),
             report_type="prospect" if manifest.mode == "acquisition" else "verified_execution",
             version=(manifest.base_report_ref.version + 1 if manifest.base_report_ref else

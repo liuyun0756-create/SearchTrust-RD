@@ -23,7 +23,7 @@ const {event, owner} = JSON.parse(fs.readFileSync(0,'utf8'));
  try {
   await db.exec('create role anon; create role authenticated; create role service_role bypassrls;');
   for(const file of fs.readdirSync('supabase/migrations').filter(f=>f.endsWith('.sql')).sort())
-   await db.exec(fs.readFileSync('supabase/migrations/'+file,'utf8'));
+   await db.exec(await (await import('./src/lib/database/test-support/read-fixture-migration.mjs')).readFixtureMigration('supabase/migrations/'+file));
   await db.query("insert into users(id,clerk_user_id,email,credit_balance) values($1,'offline-owner','offline@example.invalid',1)",[owner]);
   await db.query(`insert into client_cases(id,user_id,site_url,normalized_domain,business_name,business_identity,operating_model,primary_service,target_market)
     values($1,$2,'https://offline.example.invalid','offline.example.invalid','Offline','{}','service_area','Plumbing','{}')`,[event.p_case_id,owner]);

@@ -213,6 +213,7 @@ class CheckpointedSerpProvider:
         self.clock = clock
         self.circuit_breaker = circuit_breaker
         self.cost_ledger = cost_ledger
+        self.market_terms = 5
         self.attempts = ProviderAttemptLedger(
             checkpoints=checkpoints,
             job_id=job_id,
@@ -278,7 +279,8 @@ class CheckpointedSerpProvider:
         async def before_attempt(key_slot: int, fingerprint: str) -> None:
             await self.attempts.claim(call, key_slot, fingerprint)
             if self.cost_ledger is not None:
-                claim = await self.cost_ledger.claim("serpapi_market_search")
+                options = {"market_terms": self.market_terms} if self.market_terms > 5 else {}
+                claim = await self.cost_ledger.claim("serpapi_market_search", **options)
                 active_claims[(key_slot, fingerprint)] = (claim.claim_id, monotonic())
 
         async def after_attempt(
@@ -704,6 +706,7 @@ class CheckpointedSerpMarketStage:
         )
         try:
             plan = build_serp_search_plan(
+                extended=len(context.queries) > 5,
                 queries=context.queries,
                 target_point=target_point,
                 device=context.device,
@@ -722,6 +725,7 @@ class CheckpointedSerpMarketStage:
             circuit_breaker=self.circuit_breaker,
             cost_ledger=cost_ledger,
         )
+        checkpointed_provider.market_terms = len(context.queries)
         try:
             snapshot = await SerpMarketCollector(
                 provider=checkpointed_provider,

@@ -159,7 +159,12 @@ class CompetitorPublicProfileResult:
 
 def _matching_records(candidate: ConfirmedCompetitor, snapshot: SerpMarketSnapshot) -> list[SerpMarketResultRecord]:
     domain = normalize_domain(str(candidate.website_url))
-    return [record for run in snapshot.query_runs for record in run.results if record.normalized_domain == domain]
+    from app.competitors_v22.map_panel import cid_of
+    cid = cid_of(candidate.public_gbp_url)
+    matches = [record for run in snapshot.query_runs for record in run.results if record.normalized_domain == domain]
+    if cid:
+        return [r for r in matches if r.provider_cid == cid]
+    return matches if len({r.provider_cid for r in matches if r.provider_cid}) <= 1 else []
 
 
 def _profile_from_market(records: list[SerpMarketResultRecord], now: datetime) -> PublicGbpProfile | None:
@@ -279,7 +284,10 @@ class CheckpointedPublicProfileStage:
                 checkpoint_hits += int(hit)
                 detail_calls += int(not hit)
                 profile = normalize_place_profile(payload, collected_at=now, params=params)
-                if profile and profile.website_url and normalize_domain(str(profile.website_url)) != normalize_domain(str(competitor.website_url)):
+                from app.competitors_v22.map_panel import cid_of
+                cid = cid_of(competitor.public_gbp_url)
+                if profile and ((cid and profile.provider_cid != cid)
+                        or (profile.website_url and normalize_domain(str(profile.website_url)) != normalize_domain(str(competitor.website_url)))):
                     return CompetitorPublicProfileResult(
                         competitor.competitor_id, None, (), False, "unavailable", "unavailable",
                         detail_calls, 0, checkpoint_hits, ("The public place identity conflicts with the confirmed website.",),

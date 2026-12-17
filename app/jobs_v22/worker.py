@@ -807,6 +807,7 @@ async def on_startup(ctx: dict[str, Any]) -> None:
             ctx["capability_acquisition_preparer"] = CapabilityAcquisitionPreparer(
                 customer_report_enabled=True,
                 customer_narrative_enabled=settings.V22_CUSTOMER_NARRATIVE_ENABLED,
+                industry_accounts=settings.V26_ACCOUNT_IDS,
                 customer_reviews_stage=build_customer_gbp_reviews_stage(settings)
                     if settings.V22_CUSTOMER_GBP_REVIEWS_ENABLED and settings.V22_GBP_COMPARISON_ENABLED else None,
                 target_keywords_enabled=settings.V22_TARGET_KEYWORDS_ENABLED,
