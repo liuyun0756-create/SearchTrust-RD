@@ -21,7 +21,18 @@ class LocalLead(StrictModel):
     evidence_ref: str
 
 
+class MapObservation(StrictModel):
+    """A ranked listing, never a substitute for a bound comparison profile."""
+    query: str
+    cid: str
+    display_name: str
+    position: int
+    customer: int
+    evidence_ref: str
+
+
 class IndustryComparison(StrictModel):
+    map_observations: list[MapObservation]
     local_leads: list[LocalLead]
     profile: Literal["generic", "plumbing_hvac"]
     revision: Literal[1]
@@ -89,6 +100,42 @@ def local_leads(sources, search_rows):
     return sorted(results.values(), key=lambda r:(r.position, r.peer_index, r.query, r.channel))
 
 
+def map_only(sources, search_rows, leads, profile):
+    """A Maps winner without a website may be named only in its actual query."""
+    from app.report_v22.customer_narrative import source_ref
+
+    serp = sources.get("serp")
+    if not serp or profile == "generic":
+        return []
+    signals = [term for line in CATALOG[profile]["lines"] for term in line["signals"]]
+    names = {}
+    for run in serp.payload.query_runs:
+        for row in run.results:
+            if row.provider_cid and row.result_type == "maps":
+                names.setdefault(row.provider_cid, set()).add(row.display_name.casefold())
+    observations = []
+    for qi, run in enumerate(serp.payload.query_runs):
+        own = search_rows[qi].maps
+        if own.status != "observed" or own.position <= 1 or run.maps_call.status != "succeeded":
+            continue
+        if any(l.query == run.query and l.channel == "maps" for l in leads):
+            continue
+        # Only one unambiguous #1. A shared website is not an identity signal.
+        first = [(n, r) for n, r in enumerate(run.results) if r.result_type == "maps" and r.position == 1]
+        if len(first) != 1:
+            continue
+        ri, winner = first[0]
+        cid = winner.provider_cid
+        own_keys = {r.provider_cid for r in run.results if r.result_type == "maps" and r.position == own.position}
+        if (winner.url or not cid or not cid.isascii() or not cid.isdecimal() or len(names[cid]) != 1
+                or len(own_keys) != 1 or None in own_keys or cid in own_keys
+                or not any(s in c.casefold() for s in signals for c in winner.categories)):
+            continue
+        observations.append(MapObservation(query=run.query, cid=cid, display_name=winner.display_name,
+            position=1, customer=own.position, evidence_ref=source_ref(serp, f"/payload/query_runs/{qi}/results/{ri}")))
+    return observations
+
+
 def industry_comparison(request, raw, sources, parsed_paths, search_rows):
     context = request.evidence_input.context
     rows = raw.get("gbp_comparison", {}).get("rows", [])
@@ -105,7 +152,9 @@ def industry_comparison(request, raw, sources, parsed_paths, search_rows):
         inventory = (site.payload.competitors[i-1].site_inventory if i else site.payload) if site else None
         root = f"/payload/competitors/{i-1}/site_inventory" if i else "/payload"
         signals.append(measure_pages(inventory, root, site, parsed_paths) if profile != "generic" else {})
-    return IndustryComparison(local_leads=local_leads(sources, search_rows), profile=profile, revision=1, mode_hint=config["defaultMode"],
+    leads = local_leads(sources, search_rows)
+    return IndustryComparison(map_observations=map_only(sources, search_rows, leads, profile),
+                              local_leads=leads, profile=profile, revision=1, mode_hint=config["defaultMode"],
                               services=CATALOG["serviceMap"], page_signals=config["pageSignals"],
                               signals=signals, extra_categories=extra, replies=ratios)
 

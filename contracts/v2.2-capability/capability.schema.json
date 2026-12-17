@@ -3873,6 +3873,13 @@
           "title": "Local Leads",
           "type": "array"
         },
+        "map_observations": {
+          "items": {
+            "$ref": "#/$defs/MapObservation"
+          },
+          "title": "Map Observations",
+          "type": "array"
+        },
         "mode_hint": {
           "enum": [
             "unknown",
@@ -3934,6 +3941,7 @@
         }
       },
       "required": [
+        "map_observations",
         "local_leads",
         "profile",
         "revision",
@@ -4811,6 +4819,46 @@
         "source_ref"
       ],
       "title": "LocationConfirmation",
+      "type": "object"
+    },
+    "MapObservation": {
+      "additionalProperties": false,
+      "description": "A ranked listing, never a substitute for a bound comparison profile.",
+      "properties": {
+        "cid": {
+          "title": "Cid",
+          "type": "string"
+        },
+        "customer": {
+          "title": "Customer",
+          "type": "integer"
+        },
+        "display_name": {
+          "title": "Display Name",
+          "type": "string"
+        },
+        "evidence_ref": {
+          "title": "Evidence Ref",
+          "type": "string"
+        },
+        "position": {
+          "title": "Position",
+          "type": "integer"
+        },
+        "query": {
+          "title": "Query",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "cid",
+        "display_name",
+        "position",
+        "customer",
+        "evidence_ref"
+      ],
+      "title": "MapObservation",
       "type": "object"
     },
     "ModeConfirmation": {

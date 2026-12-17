@@ -88,3 +88,20 @@ def test_nine_queries_reach_the_frozen_market_budget_without_live_requests():
     assert len(provider.calls) == snapshot.budget.logical_calls_used == 18
     assert snapshot.budget.logical_call_limit == 20
     assert len(snapshot.query_runs) == 9
+
+
+def test_map_winner_without_site_is_query_only_not_a_profile():
+    from app.report_v22.industry import map_only
+    def row(cid, rank):
+        return Obj(result_type="maps", provider_cid=cid, display_name="Plumbing "+cid, position=rank,
+                   categories=["Plumber"], url=None)
+    winner = row("123", 1)
+    run = Obj(query="best Plumber Fresno", maps_call=Obj(status="succeeded"), results=[winner, row("456",2)])
+    sources = {"serp": Obj(binding=Obj(snapshot_id="s"), payload=Obj(query_runs=[run]))}
+    rows = [Obj(maps=Obj(status="observed", position=2))]
+    observed, = map_only(sources, rows, [], "plumbing_hvac")
+    assert (observed.display_name, observed.query, observed.customer) == ("Plumbing 123", run.query, 2)
+    assert observed.evidence_ref == "s:/payload/query_runs/0/results/0"
+    assert not map_only(sources, rows, [Obj(channel="maps",query=run.query)], "plumbing_hvac")
+    winner.provider_cid = "456"
+    assert not map_only(sources, rows, [], "plumbing_hvac")
