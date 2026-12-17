@@ -131,7 +131,7 @@ class CandidateIdentityAudit(StrictModel):
     provider_data_ids: list[BoundedIdentitySignal] = Field(default_factory=list, max_length=20)
     provider_cids: list[BoundedIdentitySignal] = Field(default_factory=list, max_length=20)
     result_record_ids: list[BoundedIdentitySignal] = Field(min_length=1, max_length=300)
-    queries: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(min_length=1, max_length=5)
+    queries: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(min_length=1, max_length=10)
     result_types: list[Literal["maps", "local_pack", "organic"]] = Field(min_length=1, max_length=3)
 
     @model_validator(mode="after")
@@ -254,7 +254,7 @@ class PublicGbpProfile(StrictModel):
 
 class CompetitorSnapshot(StrictModel):
     competitor: ConfirmedCompetitor
-    query_appearance_count: int = Field(ge=1, le=5)
+    query_appearance_count: int = Field(ge=1, le=10)
     best_position: int = Field(ge=1, le=10_000)
     analyzed_page_count: int = Field(ge=0, le=COMPETITOR_SITE_DEEP_LIMIT)
     site_status: CompetitorSourceStatus

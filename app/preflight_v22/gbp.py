@@ -127,7 +127,11 @@ def _market_from_result(result: dict[str, Any]) -> TargetMarket | None:
         r",\s*([^,]{2,120}?),\s*([A-Z]{2})\s+(\d{5}(?:-\d{4})?)(?:,\s*(?:US|USA))?$",
         address,
     )
-    if not match or match.group(2) not in _US_STATES:
+    country = "US"
+    if not match:
+        match = re.search(r",\s*([^,]{2,120}?),\s*(AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)\s+([ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTVWXYZ] ?\d[ABCEGHJ-NPRSTVWXYZ]\d)(?:,\s*(?:CA|Canada))?$", address, re.I)
+        country = "CA"
+    if not match or country == "US" and match.group(2) not in _US_STATES:
         return None
     city, region, postal_code = (value.strip() for value in match.groups())
     coordinates = result.get("gps_coordinates")
@@ -138,8 +142,8 @@ def _market_from_result(result: dict[str, Any]) -> TargetMarket | None:
         float(longitude) if isinstance(longitude, (int, float)) and -180 <= longitude <= 180 else None
     )
     return TargetMarket(
-        display_name=f"{city}, {region}, US",
-        country_code="US",
+        display_name=f"{city}, {region}, {country}",
+        country_code=country,
         region=region,
         city=city,
         postal_code=postal_code,

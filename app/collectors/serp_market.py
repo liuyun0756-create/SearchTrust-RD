@@ -555,6 +555,7 @@ class SerpMarketCollector:
             for call in (run.maps_call, run.google_call)
         ]
         budget = SerpMarketBudget(
+            logical_call_limit=20 if len(plan.calls) > 10 else 10,
             logical_calls_planned=len(plan.calls),
             logical_calls_used=sum(call.logical_call_used for call in all_calls),
             provider_attempt_limit=len(plan.calls) * SERP_PROVIDER_ATTEMPT_LIMIT_PER_CALL,

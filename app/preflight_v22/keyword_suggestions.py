@@ -1,5 +1,7 @@
 """Suggestions from the current free preflight only, never provider/rank based."""
 from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
+from app.industry_profiles.catalog import CATALOG
 import re
 from app.competitors_v22.normalization import normalize_domain
 from app.preflight_v22.candidates import _phones_match
@@ -7,8 +9,10 @@ from app.preflight_v22.candidates import _phones_match
 
 class _Headings(HTMLParser):
     def __init__(self):
-        super().__init__(); self.tag=None; self.parts=[]; self.values=[]
+        super().__init__(); self.tag=None; self.parts=[]; self.values=[]; self.links=[]
     def handle_starttag(self,tag,attrs):
+        if tag == 'a' and (href := dict(attrs).get("href")):
+            self.links.append(href)
         if tag in {'title','h1'}: self.tag=tag; self.parts=[]
     def handle_data(self,text):
         if self.tag: self.parts.append(text)
@@ -33,6 +37,21 @@ def saved_keyword_suggestions(html,signals,gbp,site_url):
             match=re.search(re.escape(signal.value),text,re.IGNORECASE)
             if match and 2<len(match.group())<=300:
                 items.append(dict(text=match.group(),source='site_'+tag,ref='site:'+tag,profile_url=None))
+    # Existing homepage anchors only. Never fetch linked pages or pass raw URLs to the planner.
+    hints=set()
+    for link in parser.links[:500]:
+        try:
+            url=urlsplit(urljoin(str(site_url),link))
+            if url.scheme not in ("http","https") or url.hostname != urlsplit(str(site_url)).hostname:
+                continue
+        except ValueError:
+            continue
+        phrase=re.sub("[^a-z]+"," ",url.path.casefold()).strip()
+        for line in CATALOG["plumbing_hvac"]["lines"]:
+            for term in [*line["services"], *line["signals"]]:
+                if " "+term.casefold()+" " in " "+phrase+" " and term not in hints:
+                    hints.add(term)
+                    items.append(dict(text=term,source="site_service_link",ref=f"site:link:{len(hints)}",profile_url=None))
     result=[]
     for item in items:
         key=(item['text'].casefold(),item['source'],item['profile_url'])

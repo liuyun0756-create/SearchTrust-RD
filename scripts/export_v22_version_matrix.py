@@ -25,6 +25,64 @@ from test_p1_02_customer_gbp_reviews import inputs as inherited_input, output_fi
 from test_p1_08_local_entity_coverage import local_entity_input
 
 
+def industry_nine_input(local):
+    """Exercise the extended keyword gate before and after SQL projects the base shape."""
+    from collections import Counter
+    from copy import deepcopy
+    from app.jobs_v22.digest import request_digest
+    from findings_helpers import seal
+
+    original, request = deepcopy(local)
+    manifest = promote_public_manifest(original, narrative=True, industry=True)
+    sources = request.evidence_input.sources
+    source = next(s for s in sources if s.kind == "serp")
+    sample = source.payload
+    for term in ("repiping Austin", "drain cleaning Austin", "HVAC contractor Austin",
+                 "AC repair Austin", "furnace repair Austin", "Plumber near me"):
+        run = deepcopy(sample.query_runs[0])
+        run.query_index = len(sample.query_runs) + 1
+        run.query = term
+        for call in (run.maps_call, run.google_call):
+            call.call_id = request_digest([term, call.engine])
+            call.query = term
+        for row in run.results:
+            row.query = term
+            row.call_id = (run.maps_call if row.result_type == "maps" else run.google_call).call_id
+            row.record_id = request_digest([term, row.result_type])
+            row.display_name = row.snippet = term
+        if term == "Plumber near me":
+            first = next(r for r in run.results if r.result_type == "maps")
+            run.results.append(first.model_copy(update={
+                "provider_cid": "953", "provider_place_id": "fixture-953", "provider_data_id": None,
+                "record_id": request_digest([term, "unlinked"]), "display_name": "Fixture Plumbing",
+                "url": None, "normalized_domain": None, "position": 1, "categories": ["Plumber"],
+            }))
+        sample.queries.append(term)
+        sample.query_runs.append(run)
+    request.evidence_input.context.queries = list(sample.queries)
+    manifest.keyword_queries = list(sample.queries)
+    sample.budget.logical_call_limit = 20
+    sample.budget.logical_calls_planned = sample.budget.logical_calls_used = 18
+    sample.budget.provider_attempts = 18
+    sample.budget.provider_attempt_limit = 54
+    sample.complete_query_count = sum(run.complete for run in sample.query_runs)
+    counts = Counter(row.result_type for run in sample.query_runs for row in run.results)
+    for count in sample.result_counts:
+        count.count = counts[count.result_type]
+    source = seal(source)
+    for index, current in enumerate(sources):
+        if current.kind == "serp":
+            sources[index] = source
+        if current.kind == "competitor":
+            current.payload.market_snapshot_checksum = source.binding.payload_checksum
+            sources[index] = seal(current)
+    for ref in manifest.snapshots:
+        ref.payload_checksum = next(s.binding.payload_checksum for s in sources if s.kind == ref.source_kind)
+    manifest.generation_input_checksum = verified_request_digest(request.model_dump(mode="json"))
+    manifest.input_checksum = verified_request_digest(manifest.model_dump(mode="json", exclude={"input_checksum"}))
+    return manifest, request
+
+
 def variants():
     local = local_entity_input()
     reviewed = output_fixture()[0]
@@ -38,6 +96,8 @@ def variants():
         (promote_public_manifest(local[0]), local[1]),
         (promote_public_manifest(review_input[0], narrative=True), review_input[1]),
         (promote_public_manifest(local[0], narrative=True), local[1]),
+        (promote_public_manifest(review_input[0], narrative=True, industry=True), review_input[1]),
+        industry_nine_input(local),
     )
 
 

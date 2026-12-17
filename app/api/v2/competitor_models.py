@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, HttpUrl, model_validator
+from pydantic import model_serializer, AwareDatetime, Field, HttpUrl, model_validator
 
 from app.api.v2.models import CompetitorCandidate, DataGap
 from app.competitors_v22.limits import COMPETITOR_MIN_COUNT
@@ -26,17 +26,30 @@ CompetitorDiscoveryStage = Literal[
 
 
 class CompetitorDiscoveryRequest(StrictModel):
+    industry_v26: bool = False
+
+    @model_serializer(mode="wrap")
+    def omit_legacy_flag(self, handler):
+        data = handler(self)
+        if not self.industry_v26:
+            data.pop("industry_v26", None)
+        return data
+
     case_id: UUID
     business_identity: BusinessIdentity
     primary_service: str = Field(min_length=1, max_length=200)
     target_market: TargetMarket
-    queries: list[str] = Field(min_length=3, max_length=5)
+    queries: list[str] = Field(min_length=3, max_length=10)
     search_language: str = Field(default="en", min_length=2, max_length=12, pattern=r"^[A-Za-z0-9-]+$")
     search_device: Literal["desktop", "mobile"] = "mobile"
     supplemental_website_urls: list[HttpUrl] = Field(default_factory=list, max_length=3)
 
     @model_validator(mode="after")
     def validate_unique_inputs(self) -> "CompetitorDiscoveryRequest":
+        if not self.industry_v26 and len(self.queries) > 5:
+            raise ValueError("legacy query limit")
+        if self.industry_v26 and self.supplemental_website_urls:
+            raise ValueError("the industry panel is automatic")
         normalized_queries = [query.casefold() for query in self.queries]
         if len(set(normalized_queries)) != len(normalized_queries):
             raise ValueError("queries must be unique after case normalization")

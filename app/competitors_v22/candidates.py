@@ -460,6 +460,14 @@ def _suppress_shared_websites(records: list[CandidateAuditRecord]) -> list[Candi
     return [replacements.get(record.identity.stable_identity_key, record) for record in records]
 
 
+def _peer_service(group, service, queries, market):
+    from app.industry_profiles.catalog import CATALOG, profile_id
+    profile = profile_id(market.country_code, [service, *queries])
+    return next((category for row in group for category in row.record.categories
+                 for line in CATALOG[profile]["lines"]
+                 if any(word in category.casefold() for word in line["signals"])), service)
+
+
 def rank_competitor_candidates(
     snapshot: SerpMarketSnapshot,
     *,
@@ -467,21 +475,32 @@ def rank_competitor_candidates(
     primary_service: str,
     target_market: TargetMarket,
     supplemental_website_urls: list[str] | None = None,
+    industry: bool = False,
 ) -> CandidateRankingResult:
+    observations = _observations(snapshot)
+    if industry:
+        observations = [o for o in observations if o.record.result_type in ("maps", "local_pack")
+                        and o.record.provider_cid and o.record.provider_cid.isdecimal()]
     records = [
         _eligible_record(
             grouped.observations,
             ambiguous=grouped.ambiguous,
             business=business,
-            primary_service=primary_service,
+            primary_service=_peer_service(grouped.observations, primary_service, snapshot.queries, target_market)
+                if industry else primary_service,
             target_market=target_market,
             query_count=len(snapshot.queries),
         )
-        for grouped in _groups(_observations(snapshot))
+        for grouped in _groups(observations) if not industry or len({o.record.provider_cid for o in grouped.observations}) == 1
     ]
-    records = _suppress_shared_websites(records)
+    if not industry:
+        records = _suppress_shared_websites(records)
     eligible = sorted((record for record in records if record.disposition == "eligible"), key=_sort_key)
     selected = eligible[:COMPETITOR_DISCOVERY_CANDIDATE_LIMIT]
+    if industry:
+        from app.competitors_v22.map_panel import panel_order
+        selected = panel_order(eligible, snapshot, business, primary_service, target_market)
+        supplemental_website_urls = []
 
     data_gaps: list[DataGap] = []
     supplemental_domains = {
@@ -521,12 +540,12 @@ def rank_competitor_candidates(
             selected.sort(key=_sort_key)
 
     candidates = [record.candidate for record in selected if record.candidate is not None]
-    ready = len(candidates) >= COMPETITOR_MIN_COUNT
+    ready = len(candidates) >= (3 if industry else COMPETITOR_MIN_COUNT)
     if not ready:
         data_gaps.append(
             DataGap(
                 gap_code="INSUFFICIENT_COMPETITORS",
-                message="No eligible competitors were found.",
+                message="Three distinct, CID-bound peers are required." if industry else "No eligible competitors were found.",
                 blocking=True,
                 resolution="Add at least one market-visible competitor or adjust the confirmed queries.",
             )

@@ -6,18 +6,21 @@ REPORT_SCHEMA = "2.2.18"
 NARRATIVE_RULESET = "v22_capability_public_v24"
 NARRATIVE_MANIFEST = "v22_analysis_input_v14"
 NARRATIVE_REPORT = "2.2.19"
-CONTRACT_VERSION = "2.2.24"
-CUSTOMER_VERSIONS = {RULESET: (MANIFEST_SCHEMA, REPORT_SCHEMA), NARRATIVE_RULESET: (NARRATIVE_MANIFEST, NARRATIVE_REPORT)}
+INDUSTRY_RULESET = "v22_capability_public_v26"
+INDUSTRY_MANIFEST = "v22_analysis_input_v15"
+INDUSTRY_REPORT = "2.2.20"
+CONTRACT_VERSION = "2.2.25"
+CUSTOMER_VERSIONS = {INDUSTRY_RULESET: (INDUSTRY_MANIFEST, INDUSTRY_REPORT), RULESET: (MANIFEST_SCHEMA, REPORT_SCHEMA), NARRATIVE_RULESET: (NARRATIVE_MANIFEST, NARRATIVE_REPORT)}
 
 
-def promote_public_manifest(manifest, *, narrative=False):
+def promote_public_manifest(manifest, *, narrative=False, industry=False):
     """Change the envelope while preserving the selected feature set and sources."""
     from app.jobs_v22.digest import canonical_json_bytes, verified_request_digest
     from app.report_v22.capability import AnalysisInputManifest
     from app.report_v22.customer_review_sample import BASE_RULESETS
 
-    ruleset = NARRATIVE_RULESET if narrative else RULESET
-    if manifest.ruleset_version in {ruleset, NARRATIVE_RULESET} or manifest.content_ruleset not in BASE_RULESETS:
+    ruleset = INDUSTRY_RULESET if industry else NARRATIVE_RULESET if narrative else RULESET
+    if manifest.ruleset_version in {ruleset, INDUSTRY_RULESET} or (not industry and manifest.ruleset_version == NARRATIVE_RULESET) or manifest.content_ruleset not in BASE_RULESETS:
         return manifest
     raw = manifest.model_dump(mode="json", exclude={"input_checksum"})
     raw.update(schema_version=CUSTOMER_VERSIONS[ruleset][0], ruleset_version=ruleset,

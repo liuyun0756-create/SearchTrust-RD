@@ -6,7 +6,9 @@ from typing import Literal
 import re
 from urllib.parse import unquote, urlsplit
 
-from pydantic import Field
+from pydantic import Field, model_serializer
+from app.report_v22.industry import IndustryComparison, industry_comparison, add_organic_competition
+from app.report_v22.customer_report_version import INDUSTRY_RULESET
 
 from app.report_v22.models import StrictModel
 from app.collectors.site_inventory_models import SiteFailure
@@ -76,9 +78,18 @@ class ServiceObservation(StrictModel):
 
 
 class CustomerNarrative(StrictModel):
+    industry: IndustryComparison | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_legacy_extension(self, handler):
+        value = handler(self)
+        if self.industry is None:
+            value.pop("industry", None)
+        return value
+
     schema_version: Literal["customer_narrative_v1"] = "customer_narrative_v1"
     customer_profile: CustomerProfile
-    search_rows: list[SearchRow] = Field(max_length=5)
+    search_rows: list[SearchRow] = Field(max_length=10)
     page_issues: list[PageIssue] = Field(max_length=500)
     content_samples: list[ContentSample] = Field(max_length=4)
     review_gap: list[int] = Field(max_length=3)
@@ -337,7 +348,13 @@ def build_customer_narrative(manifest, request, raw, *, parsed_paths):
         samples.append(ContentSample(name=row["name"], metrics=metrics,
                                      site_failure=item.site_failure if item else None))
     categories = customer.payload.record.fields.categories if keys else None
-    return CustomerNarrative(customer_profile=profile, search_rows=search_rows(visibility, serp, competitors),
+    rows = search_rows(visibility, serp, competitors)
+    industry = None
+    if manifest.ruleset_version == INDUSTRY_RULESET:
+        industry = industry_comparison(request, raw, sources, parsed_paths, rows)
+        if industry.profile != "generic":
+            add_organic_competition(rows, serp, request.evidence_input.context)
+    return CustomerNarrative(industry=industry, customer_profile=profile, search_rows=rows,
         page_issues=page_issues(site, categories.value if categories and categories.state == "observed" else []),
         content_samples=samples, review_gap=sorted((int(value) for value in higher), reverse=True),
         review_lead_over=int(review_lead) if review_lead is not None else None,

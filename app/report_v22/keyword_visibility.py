@@ -58,9 +58,9 @@ class KeywordRow(StrictModel):
 class KeywordAssessment(StrictModel):
     kind: Literal["inference"] = "inference"
     assessment: Literal["strong", "medium", "weak", "not_assessed"]
-    checked_keywords: int = Field(ge=0, le=5)
-    observed_keywords: int = Field(ge=0, le=5)
-    total_keywords: int = Field(ge=3, le=5)
+    checked_keywords: int = Field(ge=0, le=10)
+    observed_keywords: int = Field(ge=0, le=10)
+    total_keywords: int = Field(ge=3, le=10)
     ratio: float | None = Field(default=None, ge=0, le=1)
 
 
@@ -94,7 +94,7 @@ class KeywordSample(StrictModel):
 class KeywordVisibility(StrictModel):
     schema_version: Literal["keyword_visibility_v1"] = "keyword_visibility_v1"
     window: Literal["first_page"] = "first_page"
-    rows: list[KeywordRow] = Field(min_length=3, max_length=5)
+    rows: list[KeywordRow] = Field(min_length=3, max_length=10)
     local_pack: KeywordAssessment
     organic: KeywordAssessment
     sample: KeywordSample

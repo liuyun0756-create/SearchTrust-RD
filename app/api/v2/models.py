@@ -121,7 +121,7 @@ class DataGap(StrictModel):
 
 class KeywordSuggestion(StrictModel):
     text: str = Field(min_length=1,max_length=300)
-    source: Literal['matched_gbp_category','site_title','site_h1']
+    source: Literal['matched_gbp_category','site_title','site_h1','site_service_link']
     ref: str = Field(min_length=1,max_length=300)
     profile_url: str | None = None
 
@@ -243,7 +243,7 @@ class AnalyzeRequest(StrictModel):
     business_identity: BusinessIdentity
     primary_service: str = Field(min_length=1, max_length=200)
     target_market: TargetMarket
-    queries: list[str] = Field(min_length=3, max_length=5)
+    queries: list[str] = Field(min_length=3, max_length=10)
     competitors: list[ConfirmedCompetitor] = Field(
         min_length=COMPETITOR_MIN_COUNT,
         max_length=COMPETITOR_MAX_COUNT,

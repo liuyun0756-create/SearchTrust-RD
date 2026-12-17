@@ -223,7 +223,7 @@ def validate_gbp_url(value: str) -> str:
     path = parsed.split.path or "/"
     host = parsed.hostname
     supported = (
-        (host in {"google.com", "www.google.com"} and path.startswith("/maps"))
+        (host in {"google.com", "www.google.com", "google.ca", "www.google.ca"} and path.startswith("/maps"))
         or host == "maps.google.com"
         or (host == "search.google.com" and path.startswith("/local/"))
         or (host == "maps.app.goo.gl" and path != "/")

@@ -1,7 +1,7 @@
 {
-  "contract_version": "2.2.24",
+  "contract_version": "2.2.25",
   "files": {
-    "capability.schema.json": "sha256:6f027e4d937c5f08947a136a66f368c81284934733a471fab75ddd76c1030ccb",
+    "capability.schema.json": "sha256:a25b980ae082dbde515c6a6181101a758dcd78d9712279787c61bf3df295f0b2",
     "fixtures/acquisition-0.json": "sha256:b8aba17fe7b76f2fd7fa6e3a13700bfb28d2a7ce0ae79f58741a9aca31b48cef",
     "fixtures/acquisition-1.json": "sha256:9bc1e2c34b13bb220db25a3cddca5a70eb7e49461e68236dc6fd4544b5f0c88b",
     "fixtures/acquisition-2.json": "sha256:f22e2c1e676c3018366aabe7a3ef400f7a5ce39e26d29043cbb2d81eeccaf29a",

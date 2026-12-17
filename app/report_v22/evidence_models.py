@@ -45,6 +45,7 @@ def reject_nonfinite(value: object) -> None:
 
 
 class EvidenceBuildContext(CaseContext):
+    queries: list[str] = Field(min_length=3, max_length=10)
     case_id: UUID
     report_type: ReportType
     site_url: HttpUrl
