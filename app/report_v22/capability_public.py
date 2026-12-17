@@ -315,7 +315,7 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
         if manifest.content_ruleset in {GBP_COMPARISON_RULESET, LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.gbp_comparison import build_gbp_comparison
             raw["gbp_comparison"] = build_gbp_comparison(
-                request, review_metrics=manifest.has_customer_reviews).model_dump(mode="json")
+                request, industry=manifest.ruleset_version == INDUSTRY_RULESET, review_metrics=manifest.has_customer_reviews).model_dump(mode="json")
         if manifest.content_ruleset in {LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.landing_page_comparison import build_landing_comparison
             raw["landing_page_comparison"] = build_landing_comparison(

@@ -351,7 +351,7 @@ def build_customer_narrative(manifest, request, raw, *, parsed_paths):
     rows = search_rows(visibility, serp, competitors)
     industry = None
     if manifest.ruleset_version == INDUSTRY_RULESET:
-        industry = industry_comparison(request, raw, sources, parsed_paths)
+        industry = industry_comparison(request, raw, sources, parsed_paths, rows)
         if industry.profile != "generic":
             add_organic_competition(rows, serp, request.evidence_input.context)
     return CustomerNarrative(industry=industry, customer_profile=profile, search_rows=rows,

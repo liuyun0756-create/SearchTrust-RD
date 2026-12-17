@@ -3866,6 +3866,13 @@
           "title": "Extra Categories",
           "type": "array"
         },
+        "local_leads": {
+          "items": {
+            "$ref": "#/$defs/LocalLead"
+          },
+          "title": "Local Leads",
+          "type": "array"
+        },
         "mode_hint": {
           "enum": [
             "unknown",
@@ -3927,6 +3934,7 @@
         }
       },
       "required": [
+        "local_leads",
         "profile",
         "revision",
         "mode_hint",
@@ -4703,6 +4711,49 @@
         "evidence"
       ],
       "title": "LocalEntityCoverage",
+      "type": "object"
+    },
+    "LocalLead": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "enum": [
+            "maps",
+            "local_pack"
+          ],
+          "title": "Channel",
+          "type": "string"
+        },
+        "customer": {
+          "title": "Customer",
+          "type": "integer"
+        },
+        "evidence_ref": {
+          "title": "Evidence Ref",
+          "type": "string"
+        },
+        "peer_index": {
+          "title": "Peer Index",
+          "type": "integer"
+        },
+        "position": {
+          "title": "Position",
+          "type": "integer"
+        },
+        "query": {
+          "title": "Query",
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "channel",
+        "customer",
+        "position",
+        "peer_index",
+        "evidence_ref"
+      ],
+      "title": "LocalLead",
       "type": "object"
     },
     "LocationConfirmation": {

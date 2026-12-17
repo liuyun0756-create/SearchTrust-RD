@@ -217,7 +217,7 @@ def customer_review_metrics(source):
     return result
 
 
-def build_gbp_comparison(request, *, review_metrics=False):
+def build_gbp_comparison(request, *, review_metrics=False, industry=False):
     from app.report_v22.evidence_bindings import host
     sources={s.kind:s for s in request.evidence_input.sources}
     customer=sources.get('public_gbp'); competitor=sources.get('competitor');serp=sources.get('serp')
@@ -258,6 +258,11 @@ def build_gbp_comparison(request, *, review_metrics=False):
         identity=bool(competitor.binding.identity_match_status=='matched' and profile and ((profile.website_url and host(profile.website_url)==host(item.competitor.website_url))
             or any(getattr(profile,'provider_'+k) and getattr(profile,'provider_'+k)==getattr(item.competitor,'provider_'+k,None)
                    for k in ('cid','data_id','place_id'))))
+        if industry:
+            from app.competitors_v22.map_panel import cid_of
+            cid = cid_of(item.competitor.public_gbp_url)
+            identity = bool(competitor.binding.identity_match_status=='matched' and profile and cid
+                            and profile.provider_cid == cid)
         at=_original_profile_time(profile,serp) if identity else None
         metrics={}
         for key in METRICS[:3]:

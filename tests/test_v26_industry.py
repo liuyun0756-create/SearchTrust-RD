@@ -76,3 +76,15 @@ def test_allowlist_empty_by_default_and_exact_accounts_only():
     args = dict(repository=None, collector=None, discovery_verifier=None)
     assert not CapabilityAcquisitionPreparer(**args).industry_accounts
     assert CapabilityAcquisitionPreparer(**args, industry_accounts=" a,b, ").industry_accounts == {"a", "b"}
+
+
+def test_nine_queries_reach_the_frozen_market_budget_without_live_requests():
+    import asyncio
+    from test_v22_serp_market_collector import FixtureProvider, JOB_ID, NOW, SerpMarketCollector
+    provider = FixtureProvider()
+    plan = build_serp_search_plan(queries=[f"repair {i}" for i in range(9)], target_point=point(), extended=True)
+    snapshot = asyncio.run(SerpMarketCollector(provider=provider, clock=lambda: NOW).collect(
+        job_id=JOB_ID, plan=plan, location_resolution_calls=0))
+    assert len(provider.calls) == snapshot.budget.logical_calls_used == 18
+    assert snapshot.budget.logical_call_limit == 20
+    assert len(snapshot.query_runs) == 9

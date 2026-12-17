@@ -12,7 +12,17 @@ class IndustrySignal(StrictModel):
     evidence_refs: list[str]
 
 
+class LocalLead(StrictModel):
+    query: str
+    channel: Literal["maps", "local_pack"]
+    customer: int
+    position: int
+    peer_index: int
+    evidence_ref: str
+
+
 class IndustryComparison(StrictModel):
+    local_leads: list[LocalLead]
     profile: Literal["generic", "plumbing_hvac"]
     revision: Literal[1]
     mode_hint: Literal["unknown", "service_area"]
@@ -50,7 +60,36 @@ def measure_pages(inventory, root, source, parsed_paths):
     return result
 
 
-def industry_comparison(request, raw, sources, parsed_paths):
+def local_leads(sources, search_rows):
+    from app.report_v22.customer_narrative import source_ref
+    from app.competitors_v22.map_panel import cid_of
+    serp, peers = sources.get("serp"), sources.get("competitor")
+    if not serp or not peers or peers.binding.identity_match_status != "matched":
+        return []
+    eligible = {}
+    for i, p in enumerate(peers.payload.competitors, 1):
+        cid = cid_of(p.competitor.public_gbp_url)
+        if cid and p.public_gbp and p.public_gbp.provider_cid == cid:
+            eligible[cid] = i
+    results = {}
+    for qi, run in enumerate(serp.payload.query_runs):
+        for ri, record in enumerate(run.results):
+            channel = record.result_type
+            if record.provider_cid not in eligible or channel not in ("local_pack", "maps"):
+                continue
+            own = getattr(search_rows[qi], channel)
+            if own.status != "observed" or record.position >= own.position:
+                continue
+            index = eligible[record.provider_cid]
+            key = (qi, channel, index)
+            if key not in results or record.position < results[key].position:
+                results[key] = LocalLead(query=run.query, channel=channel, customer=own.position,
+                    position=record.position, peer_index=index,
+                    evidence_ref=source_ref(serp, f"/payload/query_runs/{qi}/results/{ri}/position"))
+    return sorted(results.values(), key=lambda r:(r.position, r.peer_index, r.query, r.channel))
+
+
+def industry_comparison(request, raw, sources, parsed_paths, search_rows):
     context = request.evidence_input.context
     rows = raw.get("gbp_comparison", {}).get("rows", [])
     own = rows[0]["metrics"]["categories"]["value"] if rows else None
@@ -66,7 +105,7 @@ def industry_comparison(request, raw, sources, parsed_paths):
         inventory = (site.payload.competitors[i-1].site_inventory if i else site.payload) if site else None
         root = f"/payload/competitors/{i-1}/site_inventory" if i else "/payload"
         signals.append(measure_pages(inventory, root, site, parsed_paths) if profile != "generic" else {})
-    return IndustryComparison(profile=profile, revision=1, mode_hint=config["defaultMode"],
+    return IndustryComparison(local_leads=local_leads(sources, search_rows), profile=profile, revision=1, mode_hint=config["defaultMode"],
                               services=CATALOG["serviceMap"], page_signals=config["pageSignals"],
                               signals=signals, extra_categories=extra, replies=ratios)
 
