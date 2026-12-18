@@ -59,7 +59,9 @@ def panel_order(records, snapshot, business, service, market):
                   if wins else f"Local benchmark, not a verified winner: {common} shared categories; "
                   + (f"{count:,} reviews." if count is not None else "review count unknown."))
         candidate = candidate.model_copy(update={"relevance_reason": reason[:290]})
-        ordered.append(((-len(wins), -overlap, distance, -candidate.query_appearance_count,
+        # With equal wins, prefer a closer review benchmark over a much
+        # smaller listing with a marginally larger category overlap.
+        ordered.append(((-len(wins), distance, -overlap, -candidate.query_appearance_count,
                          candidate.best_position, cid), record.model_copy(update={"candidate": candidate})))
     # One website crawl per host. Keep the stronger branch, never merge its reviews.
     seen = set()

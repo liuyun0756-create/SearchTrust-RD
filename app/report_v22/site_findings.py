@@ -9,7 +9,7 @@ from app.report_v22.findings_models import RuleTarget
 from app.report_v22.public_rule_catalog import HTTP, NOINDEX, TITLE
 
 
-def evaluate(view, *, sampling_quality=False, exclude_system_pages=False):
+def evaluate(view, *, sampling_quality=False, exclude_system_pages=False, rate_limit_is_unknown=False):
     if not view.available("site"):
         for rule in (HTTP, NOINDEX, TITLE):
             yield decision(view, rule, RuleTarget(kind="site"), "not_checked", view.missing_reason("site"))
@@ -38,6 +38,12 @@ def evaluate(view, *, sampling_quality=False, exclude_system_pages=False):
                 missing_titles = True
             continue
         refs = view.refs(snapshot, f"{path}/status_code", f"{path}/check_status", required=True)
+        if rate_limit_is_unknown and page.status_code == 429:
+            # A crawl throttle is not evidence of broken pages for customers.
+            yield decision(view, HTTP, target, "not_checked", "insufficient_sample", evidence=refs)
+            yield decision(view, NOINDEX, target, "not_checked", "field_not_observed")
+            missing_titles = True
+            continue
         triggered = 400 <= page.status_code <= 599
         yield decision(view, HTTP, target, "triggered" if triggered else "not_triggered",
                        "condition_met" if triggered else "condition_not_met", evidence=refs,

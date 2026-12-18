@@ -10,10 +10,15 @@ RESOURCE_LIMIT = "resource_limit"
 SIZE_LIMIT_NOTE = "Some page content was not checked because the saved analysis input has a size limit."
 
 
-def bound_customer_html(collected, *, max_html_bytes, required_urls=()):
+# Leave headroom for the duplicate canonical strings in the freeze RPC.
+# This is a target for optional HTML, not a new rejection limit.
+INDUSTRY_CANONICAL_TARGET = 15_000_000
+
+
+def bound_customer_html(collected, *, max_html_bytes, required_urls=(), trim_optional_bytes=0):
     """Budget a derived snapshot, reserving homepage and selected service pages.
 
-    Called only when the complete generation input would otherwise be rejected.
+    Bound oversized inputs or reserve freeze headroom for the industry report.
     Retain structural observations and the real fetch-attempt history. Only the
     deep content admitted for analysis changes, with an explicit unknown marker.
     The caller rebuilds all source bindings/checksums before freezing anything.
@@ -29,6 +34,9 @@ def bound_customer_html(collected, *, max_html_bytes, required_urls=()):
     if used > max_html_bytes:
         raise DeterministicJobError("V22_CAPABILITY_FREEZE_TOO_LARGE",
             "The required homepage and service pages exceed the safe preparation budget. Review the collection scope.")
+    if trim_optional_bytes:
+        total = sum(len(page.deep_snapshot.html.encode("utf-8")) for page in selected)
+        max_html_bytes = min(max_html_bytes, max(used, total - trim_optional_bytes))
     protected = {str(page.url) for page in required}
     optional = sorted((page for page in selected if str(page.url) not in protected),
                       key=lambda page: (-page.selection_score, str(page.url)))

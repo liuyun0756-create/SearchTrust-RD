@@ -125,7 +125,7 @@ def source_ref(source, path):
     return f"{source.binding.snapshot_id}:{path}"
 
 
-def build_profile(manifest, source, serp, keys):
+def build_profile(manifest, source, serp, keys, *, selected_id=None):
     from app.report_v22.keyword_visibility import _branch_match
 
     if not keys or source is None:
@@ -150,7 +150,7 @@ def build_profile(manifest, source, serp, keys):
             if (record.result_type == "maps" and record.rating is not None and record.review_count is not None
                     and (record.provider_cid == keys.get("cid") and record.provider_cid
                          or record.provider_place_id == keys.get("place_id") and record.provider_place_id)
-                    and _branch_match(record, keys) is True):
+                    and _branch_match(record, keys, selected_id) is True):
                 matched.append((record, f"/payload/query_runs/{index}/results/{offset}"))
     if len({(record.rating, record.review_count) for record, _ in matched}) == 1:
         record, path = matched[0]
@@ -207,7 +207,7 @@ def search_rows(visibility, serp, competitors):
     return rows
 
 
-def page_issues(site, categories):
+def page_issues(site, categories, *, industry=False):
     from app.report_v22.evidence_adapters.site_counts import eligible_html
     from app.collectors.site_page_scope import is_admin_page, is_system_page
 
@@ -223,6 +223,8 @@ def page_issues(site, categories):
     issues = []
     for offset, page in enumerate(site.payload.pages):
         status = page.status_code
+        if industry and status == 429:
+            continue
         noindex = eligible_html(page) and any("noindex" in re.split(r"[,\s]+", value.casefold()) for value in page.meta_robots)
         if (page.check_status != "checked" or status is None or is_system_page(page.url, page.final_url)
                 or (status < 400 and (not noindex or is_admin_page(page.url) or is_admin_page(page.final_url)))):
@@ -325,10 +327,16 @@ def build_customer_narrative(manifest, request, raw, *, parsed_paths):
     sources = {source.kind: source for source in request.evidence_input.sources}
     customer, serp, site, competitor = (sources.get(kind) for kind in ("public_gbp", "serp", "site", "competitor"))
     competitors = competitor.payload.competitors if competitor else []
-    match = assess_bound_profile(request, include_observed_url=True, strict_branch=True)
-    keys = match[0] if match else {}
-    visibility = build_keyword_visibility(request, record_read_limits=True, bound_profile=keys)
-    profile = build_profile(manifest, customer, serp, keys)
+    if manifest.ruleset_version == INDUSTRY_RULESET:
+        from app.report_v22.keyword_visibility import bound_listing_ids
+        keys = bound_listing_ids(request)
+    else:
+        match = assess_bound_profile(request, include_observed_url=True, strict_branch=True)
+        keys = match[0] if match else {}
+    is_industry = manifest.ruleset_version == INDUSTRY_RULESET
+    visibility = build_keyword_visibility(request, record_read_limits=True, bound_profile=keys, industry=is_industry)
+    profile = build_profile(manifest, customer, serp, keys,
+                            selected_id=request.business_identity.selected_branch_ref if is_industry else None)
     competitor_rows = raw.get("gbp_comparison", {}).get("rows", [])[1:]
     higher, review_lead = compare_profile_metric(profile.review_count, competitor_rows, "review_count")
     _, rating_lead = compare_profile_metric(profile.rating, competitor_rows, "rating")
@@ -355,7 +363,7 @@ def build_customer_narrative(manifest, request, raw, *, parsed_paths):
         if industry.profile != "generic":
             add_organic_competition(rows, serp, request.evidence_input.context)
     return CustomerNarrative(industry=industry, customer_profile=profile, search_rows=rows,
-        page_issues=page_issues(site, categories.value if categories and categories.state == "observed" else []),
+        page_issues=page_issues(site, categories.value if categories and categories.state == "observed" else [], industry=industry is not None),
         content_samples=samples, review_gap=sorted((int(value) for value in higher), reverse=True),
         review_lead_over=int(review_lead) if review_lead is not None else None,
         rating_lead_over=rating_lead,

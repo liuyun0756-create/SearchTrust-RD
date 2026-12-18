@@ -109,13 +109,13 @@ class KeywordVisibility(StrictModel):
         return self
 
 
-def prepare_keyword_input(manifest, request, *, confirmed_queries=None):
+def prepare_keyword_input(manifest, request, *, confirmed_queries=None, industry=False):
     """Derive a new V14 envelope; never alters the saved request or evidence."""
     from app.report_v22.capability import AnalysisInputManifest
     from app.report_v22.business_identity_v2 import BusinessIdentityV2
     from app.report_v22.identity_input import prepare_identity_input
     if not isinstance(request.business_identity, BusinessIdentityV2):
-        manifest, request, _, _ = prepare_identity_input(manifest, request)
+        manifest, request, _, _ = prepare_identity_input(manifest, request, allow_place_id=industry)
     queries = request.evidence_input.context.queries if confirmed_queries is None else confirmed_queries
     if queries != request.evidence_input.context.queries:
         raise ValueError("TARGET_KEYWORDS_DISCOVERY_CONFLICT")
@@ -124,6 +124,32 @@ def prepare_keyword_input(manifest, request, *, confirmed_queries=None):
         keyword_queries=list(queries))
     raw["input_checksum"] = verified_request_digest({k:v for k,v in raw.items() if k != "input_checksum"})
     return AnalysisInputManifest.model_validate_json(canonical_json_bytes(raw)), request
+
+
+def bound_listing_ids(request):
+    """V26 public observations: a selected, current strong ID, never a contact-text join.
+
+    This does not confirm a business, authorize review collection, or override
+    operating-mode or NAP checks. A phone discrepancy is itself a report fact.
+    """
+    from app.report_v22.business_identity_v2 import BusinessIdentityV2
+    from app.report_v22.public_gbp_identity import assess_identity
+
+    ctx, identity = request.evidence_input.context, request.business_identity
+    source = next((s for s in request.evidence_input.sources if s.kind == "public_gbp"), None)
+    ref = ctx.customer_public_gbp
+    if (not isinstance(identity, BusinessIdentityV2) or identity.identity_match.state != "matched"
+            or not source or not ref or source.payload.collection_status != "succeeded"
+            or source.binding.identity_match_status != "matched"
+            or not source.binding.fetched_at <= ctx.evaluated_at < source.binding.expires_at
+            or assess_identity(ref, source.payload)[0] != "matched"):
+        return {}
+    keys = {k.kind: k.value for k in source.payload.record.observed_entity_keys
+            if k.kind in {"cid", "place_id"}}
+    if not any(k.kind in keys and k.value == keys[k.kind] == identity.selected_branch_ref
+               for k in ref.entity_keys):
+        return {}
+    return keys
 
 
 def _profile(request):
@@ -201,15 +227,18 @@ def assess_bound_profile(request, *, include_observed_url=False, strict_branch=F
     return keys, evaluation
 
 
-def _branch_match(record, keys):
+def _branch_match(record, keys, selected=None):
     pairs = [(getattr(record, "provider_"+kind), value) for kind,value in keys.items()]
     comparable = [(a,b) for a,b in pairs if a]
     if comparable:
-        return False if any(a != b for a,b in comparable) else True
+        if any(a != b for a, b in comparable):
+            return False
+        # Store validates the *selected* ID at the exact position pointer.
+        return True if selected is None or any(a == selected for a, _ in comparable) else None
     return None
 
 
-def build_keyword_visibility(request, *, record_read_limits=False, bound_profile=None):
+def build_keyword_visibility(request, *, record_read_limits=False, bound_profile=None, industry=False):
     """Read only bound normalized first-page records, never observation prose."""
     from app.report_v22.evidence_bindings import host
     from app.report_v22.search_relevance import organic_scope_supported
@@ -217,7 +246,10 @@ def build_keyword_visibility(request, *, record_read_limits=False, bound_profile
     ctx = request.evidence_input.context
     source = next((s for s in request.evidence_input.sources if s.kind == "serp"), None)
     ready = source is not None and source.binding.health_status == "healthy" and source.binding.identity_match_status == "matched"
+    if industry:
+        bound_profile = bound_listing_ids(request)
     profile = (_profile(request) if bound_profile is None else bound_profile) if ready else None
+    selected_id = request.business_identity.selected_branch_ref if industry else None
     rows = []
     for index, query in enumerate(ctx.queries):
         prefix = f"/payload/query_runs/{index}"
@@ -237,7 +269,7 @@ def build_keyword_visibility(request, *, record_read_limits=False, bound_profile
                     reason = "parse_incomplete"
                 else:
                     decisions = [(i,r,(host(r.url)==host(ctx.site_url) if r.url is not None else None)
-                        if channel == "organic" else _branch_match(r,profile) if profile else None) for i,r in selected]
+                        if channel == "organic" else _branch_match(r, profile, selected_id) if profile else None) for i,r in selected]
                     if record_read_limits:
                         unread = sum(
                             match is not True and r.url is None

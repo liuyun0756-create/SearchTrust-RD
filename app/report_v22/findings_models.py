@@ -116,6 +116,7 @@ class FindingsRollup(StrictModel):
 
 class PublicFindingsResult(StrictModel):
     # Internal handoff only: never exported into frozen findings contracts.
+    _inherited_notes: dict[str, list[str]] = PrivateAttr(default_factory=dict)
     _resource_limited_pages: list[str] = PrivateAttr(default_factory=list)
     _hours_alignment: dict | None = PrivateAttr(default=None)
     _contact_alignment: SiteGbpAlignmentResult | None = PrivateAttr(default=None)
