@@ -254,7 +254,7 @@ def _field(raw: dict[str, Any], key: str, *, empty: Any = None) -> dict[str, Any
     return {"state": "observed", "value": value}
 
 
-def _snapshot(*, reference: CustomerPublicGbpReference, payload: dict[str, Any],
+def _snapshot(*, job_id: UUID | None = None, reference: CustomerPublicGbpReference, payload: dict[str, Any],
               started_at: datetime, completed_at: datetime,
               request_record_id: str, response_checksum: str) -> CustomerPublicGbpSnapshot:
     raw = payload.get("place_results")
@@ -308,6 +308,12 @@ def _snapshot(*, reference: CustomerPublicGbpReference, payload: dict[str, Any],
         raise DeterministicJobError("V22_CUSTOMER_PUBLIC_GBP_IDENTITY_INVALID",
             "The public Google Business Profile response could not be verified.") from None
     if result.health_status != "healthy" or result.identity_match_status != "matched":
+        # Reasons are a closed enum. Never log profile contents, URLs or identifiers.
+        import logging
+        logging.getLogger(__name__).warning(
+            "public_gbp_validation_failed job_id_suffix=%s status=%s reasons=%s",
+            str(job_id)[-8:] if job_id else "-",
+            result.identity_match_status, ",".join(result.identity_reasons))
         raise DeterministicJobError("V22_CUSTOMER_PUBLIC_GBP_IDENTITY_INVALID",
             "The public Google Business Profile did not match the confirmed business.")
     return result
@@ -385,7 +391,7 @@ class CheckpointedCustomerPublicGbpStage:
             payload = _sanitize(normalize_collection_json(provider_response.payload, source="public_gbp", job_id=job_id))
             completed_at = self.clock()
             collection = CustomerPublicGbpCollection(schema_version=CHECKPOINT_VERSION, reference=reference,
-                snapshot=_snapshot(reference=reference, payload=payload,
+                snapshot=_snapshot(job_id=job_id, reference=reference, payload=payload,
                     started_at=started_at, completed_at=completed_at,
                     request_record_id=f"req_{request_digest(params)[7:31]}",
                     response_checksum=provider_response.response_checksum))

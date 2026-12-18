@@ -59,6 +59,8 @@ class IdentityFieldComparison(StrictModel):
 
 
 class BusinessIdentityCandidate(StrictModel):
+    # Independent GBP observation. The Case URL is always the submitted site.
+    gbp_website_domain: str | None = Field(default=None, min_length=1, max_length=253)
     business: BusinessIdentity
     confidence: Literal["low", "medium", "high"]
     match_reasons: list[str] = Field(min_length=1)
@@ -149,6 +151,9 @@ class PreflightResponse(StrictModel):
     @model_serializer(mode='wrap')
     def preserve_disabled_response(self,handler):
         value=handler(self)
+        for item in value.get("identity_candidates", []):
+            if item.get("gbp_website_domain") is None:
+                item.pop("gbp_website_domain", None)
         if self.target_keyword_suggestions is None:
             value.pop('target_keyword_suggestions',None)
         if self.branch_options is None:

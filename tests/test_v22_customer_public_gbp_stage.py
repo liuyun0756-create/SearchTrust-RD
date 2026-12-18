@@ -274,3 +274,23 @@ async def test_missing_confirmed_strong_id_fails_before_provider_and_logs_no_sec
             checkpoints=JobCheckpoints(fakeredis.aioredis.FakeRedis(), prefix="test:v22", ttl_seconds=3600))
     assert raised.value.error_code == "V22_CUSTOMER_PUBLIC_GBP_IDENTITY_INVALID"
     assert "api_key" not in caplog.text and "fixture-key" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_same_cid_different_website_logs_only_the_closed_reason_and_job_suffix(caplog):
+    from app.jobs_v22.customer_public_gbp_stage import CheckpointedCustomerPublicGbpStage
+
+    class Provider:
+        async def request(self, params, *, before_attempt, after_attempt):
+            await before_attempt(1, "fingerprint")
+            await after_attempt(1, "fingerprint", None)
+            return provider_response(payload(website="https://different.example.test/"))
+
+    with pytest.raises(DeterministicJobError) as failure:
+        await CheckpointedCustomerPublicGbpStage(Provider(), clock=lambda: NOW).collect(
+            job_id=JOB_ID, request=request(), submitted_at=NOW,
+            checkpoints=JobCheckpoints(fakeredis.aioredis.FakeRedis(), prefix="test:v22", ttl_seconds=3600))
+    assert failure.value.error_code == "V22_CUSTOMER_PUBLIC_GBP_IDENTITY_INVALID"
+    assert [r.getMessage() for r in caplog.records if r.getMessage().startswith("public_gbp_validation_failed")] == [
+        f"public_gbp_validation_failed job_id_suffix={str(JOB_ID)[-8:]} status=mismatch reasons=website_domain_conflict"]
+    assert "different.example.test" not in caplog.text

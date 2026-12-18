@@ -1,7 +1,7 @@
 {
   "contract_version": "2.2.1",
   "files": {
-    "api_v2.schema.json": "sha256:64062b1a327efa59886d3a03ed089e25c2159c88c6e4e2dc3e09eedd96616a8a",
+    "api_v2.schema.json": "sha256:294782e22009a853959bf2aea6faab516e98e40c0949d1eaa917b1dad27dc195",
     "fixtures/prospect.json": "sha256:6165f8537156b027c8e9f811ccb42e044409ceee9b1c9ebd9b4c3b14211e88c7",
     "fixtures/verified.json": "sha256:577fefd0d7b68355f8c3d681e33bb36f7ac8f0adf751e087c745c200319db124",
     "report_v2_2.schema.json": "sha256:0c59cee1a5d6c9a786fa761fa53b9615e52ba4f1bbc9e125959368dfdec4932e"

@@ -65,6 +65,21 @@ def group_limits(values):
     return result
 
 
+def bounded_limits(values):
+    """Only repack previously unrepresentable reports; never truncate evidence."""
+    if len(values) <= 40 and all(len(value) <= 2000 for value in values):
+        return values
+    packed = []
+    for value in values:
+        for line in value.split("\n"):
+            if packed and len(packed[-1]) + 1 + len(line) <= 2000:
+                packed[-1] += "\n" + line
+            else:
+                packed.append(line)
+    # The report validator remains authoritative if even this cannot fit.
+    return packed
+
+
 def finish_presentation(raw, manifest):
     inheritance = getattr(manifest, "identity_inheritance", None)
     if (inheritance.base_ruleset if inheritance else manifest.ruleset_version) not in POSITION_RULESETS:

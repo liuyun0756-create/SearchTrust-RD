@@ -131,7 +131,9 @@ class CapabilityAcquisitionPreparer:
             raise DeterministicJobError("V22_ACQUISITION_PREPARATION_INVALID", "The confirmed discovery changed.")
         if envelope.target_keywords is not None and not self.target_keywords_enabled:
             raise DeterministicJobError("TARGET_KEYWORDS_UNAVAILABLE", "Target keyword generation is unavailable for this saved workflow.")
+        from app.industry_profiles.catalog import supports_industry
         industry = (self.customer_report_enabled and self.customer_narrative_enabled
+                    and supports_industry(envelope.analyze_request)
                     and str(user_id) in self.industry_accounts and envelope.target_keywords is not None)
         if len(envelope.analyze_request.queries) > 5 and not industry:
             raise DeterministicJobError("TARGET_KEYWORDS_UNAVAILABLE", "This keyword plan requires industry comparison.")

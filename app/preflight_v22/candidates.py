@@ -287,7 +287,11 @@ def _identity_from_gbp(
 
     reasons: list[str] = []
     score = 0
-    if _domains_match(candidate.website_url, site_url):
+    listed = _normalized_domain(candidate.website_url) or None
+    conflict = bool(listed and listed != _normalized_domain(site_url))
+    if conflict:
+        reasons.append("website domain conflicts with the public profile")
+    elif _domains_match(candidate.website_url, site_url):
         score += 3
         reasons.append("website domain matched")
     if signals.names and _names_match(candidate.business_name, signals.names[0].value):
@@ -314,9 +318,10 @@ def _identity_from_gbp(
             primary_location=market,
             public_gbp_url=candidate.public_gbp_url,
         ),
-        confidence=confidence,
+        gbp_website_domain=listed if conflict else None,
+        confidence="low" if conflict else confidence,
         match_reasons=reasons,
-        requires_confirmation=confidence != "high",
+        requires_confirmation=conflict or confidence != "high",
         field_comparisons=_identity_comparisons(signals, candidate),
     )
 

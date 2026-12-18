@@ -214,3 +214,19 @@ def test_phone_array_ignores_non_strings_and_displays_matching_later_item():
     assert phone.status == "exact_match"
     assert phone.site_value == "+1 512-555-0100"
     assert "phone number matched" in candidate.match_reasons
+
+
+@pytest.mark.parametrize("entered,listed,service", [
+    ("fresno.plumbing", "www.fresnoplumbinginc.com", "Plumber"),
+    ("nextdoor.com", "nextdoorgaragedoorservices.com", "Garage door supplier"),
+])
+def test_matched_name_and_phone_do_not_mask_another_domain(entered, listed, service):
+    req = request_with_user_context().model_copy(update={"primary_service": service})
+    candidate = gbp_candidate(website_url=f"https://{listed}/branch/")
+    result = build_candidates(request=req, normalized_site_url=f"https://{entered}/",
+        signals=complete_signals(), gbp_result=GbpLookupResult("found", "GBP_FOUND", "Found", (candidate,)))
+    item = result.identities[0]
+    assert item.business.normalized_domain == entered
+    assert item.gbp_website_domain == listed.removeprefix("www.")
+    assert item.requires_confirmation and item.confidence == "low"
+    assert "website domain matched" not in item.match_reasons

@@ -193,6 +193,20 @@
           "title": "Field Comparisons",
           "type": "array"
         },
+        "gbp_website_domain": {
+          "anyOf": [
+            {
+              "maxLength": 253,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gbp Website Domain"
+        },
         "match_reasons": {
           "items": {
             "type": "string"
