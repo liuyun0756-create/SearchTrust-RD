@@ -13,7 +13,8 @@ from app.api.v2.models import (
     PreflightRequest,
     TextCandidate,
 )
-from app.preflight_v22.extractors import SiteSignals
+from app.preflight_v22.branch_confirmation import entity_keys
+from app.preflight_v22.extractors import SiteSignals, primary_phones
 from app.preflight_v22.gbp import GbpCandidate, GbpLookupResult
 from app.report_v22.models import BusinessIdentity, TargetMarket
 
@@ -66,6 +67,20 @@ def _names_match(left: str | None, right: str | None) -> bool:
     )
 
 
+def _brand_in_title(title: str | None, name: str | None, domain: str | None) -> bool:
+    # A standalone title segment must be corroborated by the site's domain.
+    # A shared trade or city token alone is not a brand.
+    if not title or not name or not domain:
+        return False
+    label = domain.split(".")[0].replace("-", "")
+    return any(
+        len(brand) >= 3 and brand.replace(" ", "") == label
+        and (" " + brand + " ") in (" " + _normalized_text(name) + " ")
+        for segment in re.split(r"[|·]|\s[-–—]\s", title)
+        if (brand := _normalized_text(segment))
+    )
+
+
 def _phones_match(left: str | None, right: str | None) -> bool:
     left_phone = re.sub(r"\D", "", left or "")[-10:]
     right_phone = re.sub(r"\D", "", right or "")[-10:]
@@ -106,6 +121,8 @@ def _comparison(
     else:
         status = "not_matched"
         reason = "The website and public GBP values do not match."
+    if field == "phone" and site_value and gbp_value and not matches:
+        reason = "The numbers differ. One may be a call tracking number. Verify that both reach this business."
     return IdentityFieldComparison(
         field=field,
         site_value=site_value,
@@ -115,16 +132,18 @@ def _comparison(
     )
 
 
+def _site_phone(signals: SiteSignals, gbp_phone: str | None) -> str | None:
+    phones = primary_phones(signals)
+    return next((s.value for s in phones if _phones_match(s.value, gbp_phone)),
+                phones[0].value if phones else None)
+
+
 def _identity_comparisons(
     signals: SiteSignals,
     candidate: GbpCandidate | None,
 ) -> list[IdentityFieldComparison]:
     site_name = signals.names[0].value if signals.names else None
-    gbp_phone_value = candidate.phone if candidate else None
-    site_phone = next(
-        (signal.value for signal in signals.phones if _phones_match(signal.value, gbp_phone_value)),
-        signals.phones[0].value if signals.phones else None,
-    )
+    site_phone = _site_phone(signals, candidate.phone if candidate else None)
     site_market = signals.markets[0] if signals.markets else None
     site_address = site_market.display_name if site_market else None
     site_model = signals.operating_models[0].value if signals.operating_models else None
@@ -155,7 +174,8 @@ def _identity_comparisons(
             site_value=site_name,
             gbp_value=gbp_name,
             exact=name_exact,
-            matches=_names_match(site_name, gbp_name),
+            matches=_names_match(site_name, gbp_name) or _brand_in_title(
+                site_name, gbp_name, _normalized_domain(candidate.website_url) if candidate else None),
         ),
         _comparison(
             field="phone",
@@ -297,7 +317,7 @@ def _identity_from_gbp(
     if signals.names and _names_match(candidate.business_name, signals.names[0].value):
         score += 2
         reasons.append("business name matched")
-    if any(_phones_match(candidate.phone, signal.value) for signal in signals.phones):
+    if _phones_match(candidate.phone, _site_phone(signals, candidate.phone)):
         score += 2
         reasons.append("phone number matched")
     if _markets_match(candidate.market, preferred_market):
@@ -308,7 +328,11 @@ def _identity_from_gbp(
     if not reasons:
         reasons.append("public GBP candidate requires identity confirmation")
 
-    confidence = _confidence(score)
+    keys = entity_keys(candidate.public_gbp_url) if candidate.public_gbp_url else {}
+    verified = bool(listed and not conflict and (keys.get("cid") or keys.get("place_id")))
+    confidence = "high" if verified else _confidence(score)
+    if not verified and confidence == "high":
+        confidence = "medium"
     return BusinessIdentityCandidate(
         business=BusinessIdentity(
             business_name=candidate.business_name,
@@ -318,7 +342,7 @@ def _identity_from_gbp(
             primary_location=market,
             public_gbp_url=candidate.public_gbp_url,
         ),
-        gbp_website_domain=listed if conflict else None,
+        gbp_website_domain=listed,
         confidence="low" if conflict else confidence,
         match_reasons=reasons,
         requires_confirmation=conflict or confidence != "high",

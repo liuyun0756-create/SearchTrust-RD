@@ -276,6 +276,10 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
             f"No action is proposed from the available public evidence for {manifest.business.site_url}. {findings[0]['observed_fact']}")
         limits = [_BOUNDARY]
         if manifest.ruleset_version == INDUSTRY_RULESET:
+            from app.report_v22.phone_review import phone_review_note
+            note = phone_review_note(request, contact_checks or [], result._phone_links)
+            if note:
+                limits.append(note)
             throttled = sum(p.status_code == 429 for s in request.evidence_input.sources
                             if s.kind == "site" for p in s.payload.pages)
             if throttled:

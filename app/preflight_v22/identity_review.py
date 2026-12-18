@@ -156,7 +156,7 @@ class IdentityReviewService:
                 key = f'cid:{row.record.cid}' if row.record.cid else f'place_id:{row.record.place_id}'
                 if base.input_manifest.ruleset_version in {REVIEWS_RULESET, *CUSTOMER_VERSIONS} and row.record.place_id == identity.selected_branch_ref:
                     key = f'place_id:{row.record.place_id}'
-                if row.eligible:
+                if row.branch_eligible:
                     options[key] = dict(ref=key, name=row.record.business_name, address=bound_address if key in bound_keys else row.record.address,
                         website=row.record.website_url, phone=row.record.phone, available_for_reassessment=key in bound_keys,
                         domain_match=row.domain_match, phone_match=row.phone_match)
@@ -171,7 +171,7 @@ class IdentityReviewService:
                 or command.expected_identity_revision != bundle['identity_revision']
                 or command.expected_delivery_revision != bundle['delivery_revision']):
             raise ValueError('CONFLICT')
-        selected = [c for c in result.candidates if c.eligible and c.current and command.selection.branch_ref in
+        selected = [c for c in result.candidates if c.branch_eligible and c.current and command.selection.branch_ref in
             {f'cid:{c.record.cid}', f'place_id:{c.record.place_id}'}]
         if not selected:
             raise ValueError('BRANCH_NOT_VERIFIED')

@@ -353,6 +353,9 @@ def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=Fa
         result._inherited_notes = inherited_notes
         result._hours_alignment = hours
         result._contact_alignment = alignment
+        if industry_report and request.business_identity is not None:
+            result._phone_links = [(str(c.final_url), c.scalar_value) for c in facts.candidates
+                                   if c.field == "phone" and c.source_kind == "tel_link" and c.scalar_value]
         result._resource_limited_pages = resource_pages
         return result
     except EvidenceError as exc:

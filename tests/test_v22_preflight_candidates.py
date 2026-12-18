@@ -230,3 +230,64 @@ def test_matched_name_and_phone_do_not_mask_another_domain(entered, listed, serv
     assert item.gbp_website_domain == listed.removeprefix("www.")
     assert item.requires_confirmation and item.confidence == "low"
     assert "website domain matched" not in item.match_reasons
+
+
+def test_allbritten_title_and_tracking_number_are_not_a_branch_conflict():
+    from app.preflight_v22.branch_confirmation import branch_options
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    page = """
+        <title>Fresno Plumbers, Electricians &amp; HVAC Technicians | Allbritten</title>
+        <script>const phone = "call 5599999999";</script>
+        <script type="application/ld+json">{"@type":"Organization","telephone":"5592924919"}</script>
+        <header><nav><a href="tel:5596010833">559-601-0833</a></nav></header>
+        <footer>Call 559-601-0833</footer>
+    """
+    signals = extract_site_signals(page)
+    assert signals.phones[0].value == "5596010833"
+    assert "5599999999" not in [s.value for s in signals.phones]
+    url = "https://allbritten.com/"
+    profile = replace(gbp_candidate(), business_name="Allbritten Heating, Air Conditioning, Plumbing, and Electrical",
+        market=TargetMarket(display_name="Fresno, CA, US", country_code="US", city="Fresno", region="CA"),
+        phone="(559) 292-4919", website_url="https://www.allbritten.com/",
+        public_gbp_url="https://www.google.com/maps?cid=14712879357149848435")
+    result = build_candidates(request=PreflightRequest(site_url=url), normalized_site_url=url, signals=signals,
+        gbp_result=GbpLookupResult("found", "GBP_FOUND", "Found", (profile,)))
+    item, = result.identities
+    assert item.gbp_website_domain == "allbritten.com"
+    assert not item.requires_confirmation and item.confidence == "high"
+    name, phone, *_ = item.field_comparisons
+    assert name.status == "partial_match"
+    assert phone.site_value == "5596010833" and phone.status == "not_matched"
+    assert "tracking" in phone.reason and "phone number matched" not in item.match_reasons
+    option, = branch_options(preflight_id=UUID(int=1), snapshot=SimpleNamespace(normalized_site_url=url, html=page),
+        signals=signals, candidates=[profile], key="synthetic-local", ttl_seconds=900)
+    assert option.ref == "14712879357149848435" and option.domain_matched and not option.phone_matched
+
+
+@pytest.mark.parametrize("value,expected", [
+    ({"place_id":"ChIJAllbritten"}, "query_place_id=ChIJAllbritten"),
+    ({"cid":"14712879357149848435"}, "cid=14712879357149848435"),
+    ({"data_id":"0x1:0x2", "cid":"3"}, None),
+    ({}, None),
+])
+def test_only_independent_profile_ids_bind(value, expected):
+    from app.preflight_v22.gbp import _public_gbp_url
+    result = _public_gbp_url(value)
+    assert (result is None) if not expected else result.endswith(expected)
+
+
+def test_script_phone_is_not_a_primary_number_and_footer_tel_beats_secondary_body_link():
+    page = """<script>call 5591001000</script><a href="tel:5592222222">Sales</a>
+              <footer><a href="tel:5595125942">Call us</a></footer>"""
+    assert [item.value for item in extract_site_signals(page).phones] == ["5595125942", "5592222222"]
+
+
+def test_multi_city_header_prefers_a_line_also_published_by_the_business():
+    page = """
+        <script type="application/ld+json">{"@type":"LocalBusiness","telephone":"559-272-6705"}</script>
+        <header><a href="tel:9165883181">Sacramento</a></header>
+        <footer><a href="tel:5592726705">Fresno</a></footer>
+    """
+    assert extract_site_signals(page).phones[0].value == "559-272-6705"

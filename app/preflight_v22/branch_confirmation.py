@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from app.api.v2.models import PreflightBranchOption
 from app.jobs_v22.digest import canonical_json_bytes, request_digest
+from app.preflight_v22.extractors import primary_phones
 from app.report_common.google_business import data_cid, extract_data_id, extract_google_place_id
 from app.report_v22.evidence_bindings import host
 from app.report_v22.identity_inheritance import mode_material
@@ -63,10 +64,10 @@ def branch_options(*, preflight_id, snapshot, signals, candidates, key, ttl_seco
         phone_match = None
         if country and candidate.phone and signals.phones:
             gbp_phone = normalize_phone(candidate.phone, country).normalized_key
-            phones = {normalize_phone(s.value, country).normalized_key for s in signals.phones} - {None}
+            phones = {normalize_phone(s.value, country).normalized_key for s in primary_phones(signals)} - {None}
             if gbp_phone and phones:
                 phone_match = gbp_phone in phones
-        if (domain_match is not True and phone_match is not True) or domain_match is False or phone_match is False:
+        if (domain_match is not True and phone_match is not True) or domain_match is False:
             continue
         proof = dict(preflight_id=str(preflight_id), observed_at=now.isoformat(),
             expires_at=(now + timedelta(seconds=ttl_seconds)).isoformat(),
