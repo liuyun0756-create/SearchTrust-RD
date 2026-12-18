@@ -94,6 +94,8 @@ class CapabilityAcquisitionPreparer:
     phase must not generate, persist or charge for a legacy report first.
     """
     def __init__(self, *, repository, collector, discovery_verifier, clock=None, render_stage=None, target_keywords_enabled=False, gbp_comparison_enabled=False, landing_page_comparison_enabled=False, comparison_reasons_enabled=False, local_entity_coverage_enabled=False, action_example_copy_enabled=False, customer_reviews_stage=None, customer_report_enabled=False, customer_narrative_enabled=False, industry_accounts=''):
+        # Only the entire setting can be a wildcard, never an entry in a CSV.
+        self.industry_all_accounts = industry_accounts.strip() == "all"
         self.industry_accounts = {x.strip() for x in industry_accounts.split(',') if x.strip()}
         self.target_keywords_enabled = target_keywords_enabled
         self.gbp_comparison_enabled = gbp_comparison_enabled
@@ -109,6 +111,11 @@ class CapabilityAcquisitionPreparer:
         self.render_stage = render_stage
         self.discovery_verifier = discovery_verifier
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def industry_account_enabled(self, user_id: UUID) -> bool:
+        return isinstance(user_id, UUID) and (
+            self.industry_all_accounts or str(user_id) in self.industry_accounts
+        )
 
     async def prepare(self, *, user_id, job_id, idempotency_key, business_version_id,
                       request, checkpoints, cost_ledger):
@@ -134,7 +141,7 @@ class CapabilityAcquisitionPreparer:
         from app.industry_profiles.catalog import supports_industry
         industry = (self.customer_report_enabled and self.customer_narrative_enabled
                     and supports_industry(envelope.analyze_request)
-                    and str(user_id) in self.industry_accounts and envelope.target_keywords is not None)
+                    and self.industry_account_enabled(receipt.user_id) and envelope.target_keywords is not None)
         if len(envelope.analyze_request.queries) > 5 and not industry:
             raise DeterministicJobError("TARGET_KEYWORDS_UNAVAILABLE", "This keyword plan requires industry comparison.")
         if industry:

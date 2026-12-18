@@ -78,6 +78,28 @@ def test_allowlist_empty_by_default_and_exact_accounts_only():
     assert CapabilityAcquisitionPreparer(**args, industry_accounts=" a,b, ").industry_accounts == {"a", "b"}
 
 
+def test_industry_global_mode_is_standalone_and_reversible():
+    from uuid import UUID
+
+    from app.jobs_v22.capability_acquisition_preparation import CapabilityAcquisitionPreparer
+
+    pilot, other = UUID(int=1), UUID(int=2)
+
+    def gate(value):
+        return CapabilityAcquisitionPreparer(
+            repository=None, collector=None, discovery_verifier=None, industry_accounts=value
+        ).industry_account_enabled
+
+    enabled = gate(" all ")
+    assert enabled(pilot) and enabled(other)
+    assert not enabled(None)
+    for setting in ("", "ALL", "*", "all,", f"all,{pilot}", f"{pilot},all", str(pilot)):
+        assert not gate(setting)(other)
+    assert gate(str(pilot))(pilot)
+    assert gate(f"{pilot}, {other}")(other)
+    assert not gate("")(pilot)
+
+
 def test_nine_queries_reach_the_frozen_market_budget_without_live_requests():
     import asyncio
     from test_v22_serp_market_collector import FixtureProvider, JOB_ID, NOW, SerpMarketCollector
