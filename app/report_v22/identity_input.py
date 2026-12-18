@@ -14,7 +14,7 @@ def source_set_checksum(request):
         for s in request.evidence_input.sources])
 
 
-def prepare_identity_input(manifest, request, *, confirmation=None):
+def prepare_identity_input(manifest, request, *, confirmation=None, allow_place_id=False):
     """Explicit caller-confirmed input. Legacy automatic modes are not confirmations.
 
     Phase 1 is an offline preview at the frozen evidence time. The later public
@@ -29,6 +29,8 @@ def prepare_identity_input(manifest, request, *, confirmation=None):
     gbp = next((s for s in request.evidence_input.sources if s.kind == "public_gbp"), None)
     reference = request.evidence_input.context.customer_public_gbp
     branch = next((k.value for k in reference.entity_keys if k.kind == "cid"), None) if reference else None
+    if allow_place_id and reference and not branch:
+        branch = next((k.value for k in reference.entity_keys if k.kind == "place_id"), None)
     confirmed = ModeConfirmation.model_validate(confirmation) if confirmation else None
     if confirmed and confirmed.evidence_checksum != source_set_checksum(request):
         raise ValueError("confirmation evidence binding mismatch")

@@ -196,7 +196,7 @@ def _merge_alignment_evidence(inputs, evidence, extra, maximum, *, reviewed_evid
     )
 
 
-def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=False, reviewed_evidence=False, rendered_pages=False, resource_limits=False, sampling_quality=False, opening_hours=False, identity_v2=False, observed_positions=False, ruleset_version=None) -> PublicFindingsResult:
+def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=False, reviewed_evidence=False, rendered_pages=False, resource_limits=False, sampling_quality=False, opening_hours=False, identity_v2=False, observed_positions=False, ruleset_version=None, industry_report=False) -> PublicFindingsResult:
     from app.report_v22.customer_report_version import RULESET as CUSTOMER_REPORT_RULESET
     customer_report = ruleset_version == CUSTOMER_REPORT_RULESET
     alignment_enabled = False
@@ -291,6 +291,16 @@ def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=Fa
                 request.site_gbp_alignment_limits.max_merged_evidence,
                 reviewed_evidence=reviewed_evidence,
             )
+        # On wide inventories each URL repeats the same crawl limitations.
+        # Intern only notes already present in the snapshot summary. EvidenceView
+        # reads both levels; keep the exact list for projection of cited items.
+        inherited_notes = {}
+        if industry_report:
+            notes = {s.snapshot_id: set(s.limitations) for s in evidence.source_summaries}
+            for item in evidence.evidence_index:
+                if item.limitations and notes[item.snapshot_id].issuperset(item.limitations):
+                    inherited_notes[item.evidence_id] = item.limitations
+                    item.limitations = []
         view = EvidenceView(inputs, evidence)
         gbp = (public_gbp_findings.evaluate(view) if alignment is None
                else public_gbp_findings.evaluate(view, alignment, reviewed_evidence=reviewed_evidence))
@@ -309,6 +319,8 @@ def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=Fa
         site_options = {"sampling_quality": True} if sampling_quality else {}
         if customer_report:
             site_options["exclude_system_pages"] = True
+        if industry_report:
+            site_options["rate_limit_is_unknown"] = True
         for proposed in chain(site_findings.evaluate(view, **site_options),
                               market, competitor_findings.evaluate(view), gbp, hours_outcomes, observations):
             outcome = RuleOutcome.model_validate(proposed.model_dump(mode="python"))
@@ -338,6 +350,7 @@ def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=Fa
             rule_evaluations=[outcome.evaluation for outcome in ordered], site_rollup=site, cluster_rollups=clusters)
         if len(canonical_json_bytes(result)) > request.limits.max_bytes:
             raise FindingsError("LIMIT_EXCEEDED")
+        result._inherited_notes = inherited_notes
         result._hours_alignment = hours
         result._contact_alignment = alignment
         result._resource_limited_pages = resource_pages

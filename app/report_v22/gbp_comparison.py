@@ -222,8 +222,9 @@ def build_gbp_comparison(request, *, review_metrics=False, industry=False):
     sources={s.kind:s for s in request.evidence_input.sources}
     customer=sources.get('public_gbp'); competitor=sources.get('competitor');serp=sources.get('serp')
     from app.report_v22.business_identity_v2 import BusinessIdentityV2
-    from app.report_v22.keyword_visibility import _profile
-    confirmed_customer = (_profile(request) if isinstance(request.business_identity, BusinessIdentityV2) else None)
+    from app.report_v22.keyword_visibility import _profile, bound_listing_ids
+    confirmed_customer = ((bound_listing_ids(request) or None) if industry else
+                          _profile(request) if isinstance(request.business_identity, BusinessIdentityV2) else None)
     def refs(source, path):return [f'{source.binding.snapshot_id}:{path}'] if source else []
     customer_metrics={}
     ready=(customer is not None and customer.binding.identity_match_status=='matched'

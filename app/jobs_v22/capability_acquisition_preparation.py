@@ -7,7 +7,7 @@ from pydantic import AwareDatetime, Field, field_validator, model_validator
 
 from app.competitors_v22.selection import AnalysisRequestEnvelope
 from app.jobs_v22.capability_acquisition_input import build_acquisition_input
-from app.jobs_v22.acquisition_input_budget import bound_customer_html
+from app.jobs_v22.acquisition_input_budget import INDUSTRY_CANONICAL_TARGET, bound_customer_html
 from app.jobs_v22.capability_input_repository import MAX_GENERATION_CANONICAL_BYTES
 from app.jobs_v22.capability_dispatch import CapabilityDispatch, authorize_dispatch
 from app.jobs_v22.cost_models import validate_cost_counters_snapshot
@@ -152,7 +152,7 @@ class CapabilityAcquisitionPreparer:
                 if value.evidence_input.context.queries != envelope.target_keywords.queries:
                     raise DeterministicJobError("TARGET_KEYWORDS_DISCOVERY_CONFLICT", "The saved search sample does not match the confirmed keywords.")
                 from app.report_v22.keyword_visibility import prepare_keyword_input
-                manifest, value = prepare_keyword_input(manifest, value, confirmed_queries=envelope.target_keywords.queries)
+                manifest, value = prepare_keyword_input(manifest, value, confirmed_queries=envelope.target_keywords.queries, industry=industry)
             from app.report_v22.local_entity_coverage import RULESET as LOCAL_ENTITY_RULESET, select_local_entity_ruleset
             selected_ruleset = select_local_entity_ruleset(
                 self.gbp_comparison_enabled, self.landing_page_comparison_enabled,
@@ -177,9 +177,11 @@ class CapabilityAcquisitionPreparer:
             return manifest, value
 
         manifest, value = build_input(collected)
-        if len(verified_canonical_json_bytes(value.model_dump(mode="json"))) > MAX_GENERATION_CANONICAL_BYTES:
+        generation_size = len(verified_canonical_json_bytes(value.model_dump(mode="json")))
+        excess = max(0, generation_size - INDUSTRY_CANONICAL_TARGET) if industry else 0
+        if excess or generation_size > MAX_GENERATION_CANONICAL_BYTES:
             limited = bound_customer_html(collected, max_html_bytes=value.site_business_limits.max_html_bytes_total,
-                required_urls=receipt.business.target_pages)
+                required_urls=receipt.business.target_pages, trim_optional_bytes=excess)
             if limited is not collected:
                 collected = limited
                 manifest, value = build_input(collected)

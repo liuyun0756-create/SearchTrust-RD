@@ -190,6 +190,7 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
                     **({"sampling_quality": True} if sampling_quality else {}),
                     **({"opening_hours": True} if opening_hours else {}),
                     **({"observed_positions": True} if positions else {}),
+                    **({"industry_report": True} if manifest.ruleset_version == INDUSTRY_RULESET else {}),
                     **({"ruleset_version": CUSTOMER_REPORT_RULESET} if customer_report
                        else {"ruleset_version": manifest.content_ruleset} if manifest.content_ruleset in {LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET} else {}),
                     **({"identity_v2": True} if manifest.content_ruleset in {IDENTITY_RULESET, KEYWORD_RULESET, GBP_COMPARISON_RULESET, LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET} else {}))
@@ -253,7 +254,7 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
             evidence.append(dict(id=key, snapshot_id=item.snapshot_id, source_kind=ref.source_kind,
                 object=str(item.source_locator.url or item.source_locator.query or manifest.business.site_url),
                 field_path="\n".join(trace.origin_paths), observed_at=ref.fetched_at, value=item.original_value,
-                unit=trace.selector.unit, comparison_scope=ref.scope, limitations=item.limitations))
+                unit=trace.selector.unit, comparison_scope=ref.scope, limitations=result._inherited_notes.get(key, item.limitations)))
         by_id = {f["id"]: f for f in findings}
         actions = []
         for skeleton in skeletons:
@@ -274,6 +275,11 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
             NEUTRAL_ZERO_ACTION_SUMMARY if positions else
             f"No action is proposed from the available public evidence for {manifest.business.site_url}. {findings[0]['observed_fact']}")
         limits = [_BOUNDARY]
+        if manifest.ruleset_version == INDUSTRY_RULESET:
+            throttled = sum(p.status_code == 429 for s in request.evidence_input.sources
+                            if s.kind == "site" for p in s.payload.pages)
+            if throttled:
+                limits.append(f"Rate limiting (HTTP 429) prevented checking {throttled} pages. This does not show that those pages are broken.")
         if resource_limits:
             if result._resource_limited_pages:
                 limits.append(f"Content on {len(result._resource_limited_pages)} saved pages was not checked because it exceeded the processing limits. This does not establish that information is missing.")
@@ -311,7 +317,8 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
         if manifest.content_ruleset in {KEYWORD_RULESET, GBP_COMPARISON_RULESET, LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.keyword_visibility import build_keyword_visibility
             raw["keyword_visibility"] = build_keyword_visibility(
-                request, record_read_limits=customer_report).model_dump(mode="json")
+                request, record_read_limits=customer_report,
+                industry=manifest.ruleset_version == INDUSTRY_RULESET).model_dump(mode="json")
         if manifest.content_ruleset in {GBP_COMPARISON_RULESET, LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.gbp_comparison import build_gbp_comparison
             raw["gbp_comparison"] = build_gbp_comparison(
