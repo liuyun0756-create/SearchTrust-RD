@@ -194,7 +194,7 @@ class IdentityGbpLookup:
                 ledger=ledger.model_copy(deep=True), visited_stages=stages)
 
         def resolved():
-            eligible = [c for c in decisions if c.eligible and c.current]
+            eligible = [c for c in decisions if c.branch_eligible and c.current]
             groups = {}
             # The same record can expose both IDs. Join only on an explicit ID
             # relation, never on brand/phone/domain similarity across branches.

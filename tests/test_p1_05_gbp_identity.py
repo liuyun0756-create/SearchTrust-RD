@@ -182,6 +182,7 @@ def test_canonical_domains(url, expected):
 def test_dp_gate_and_conflicts(website, phone, domain, number, eligible):
     decision = assess_candidate(request_for(), record(website_url=website, phone=phone))
     assert (decision.domain_match, decision.phone_match, decision.eligible) == (domain, number, eligible)
+    assert decision.branch_eligible == (eligible and domain is not False)
     if domain is False: assert 'domain_conflict' in decision.reasons
     if number is False: assert 'phone_conflict' in decision.reasons
 

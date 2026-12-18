@@ -90,6 +90,12 @@ class CandidateDecision(StrictModel):
     reasons: list[str]
     matched_source_refs: list[str] = Field(default_factory=list)
 
+    @property
+    def branch_eligible(self) -> bool:
+        # Contact overlap can qualify a candidate for comparison, but never
+        # override an explicitly different website when selecting a branch.
+        return self.eligible and self.domain_match is not False
+
 
 class LookupAttempt(StrictModel):
     number: int = Field(ge=1, le=3)
@@ -124,6 +130,6 @@ class GbpIdentityResult(StrictModel):
     def positive_match_only(self):
         if (self.status == "matched") != (self.selected is not None):
             raise ValueError("only matched results have a selected business")
-        if self.selected and not any(c.record == self.selected and c.eligible and c.current for c in self.candidates):
+        if self.selected and not any(c.record == self.selected and c.branch_eligible and c.current for c in self.candidates):
             raise ValueError("selected business requires current D/P-positive evidence")
         return self

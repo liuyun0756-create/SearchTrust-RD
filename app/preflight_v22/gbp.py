@@ -152,15 +152,26 @@ def _market_from_result(result: dict[str, Any]) -> TargetMarket | None:
     )
 
 
-def _public_gbp_url(result: dict[str, Any], fallback: str | None) -> str | None:
+def _public_gbp_url(result: dict[str, Any]) -> str | None:
     data_id = str(result.get("data_id") or "").strip()
     cid = data_cid(data_id)
+    explicit = str(result.get("cid") or result.get("data_cid") or "").strip()
+    place = str(result.get("place_id") or "").strip()
+    if not explicit and place.isascii() and place.isdigit():
+        explicit = place
+    if explicit and explicit.isascii() and explicit.isdigit():
+        if cid and cid != explicit:
+            return None
+        cid = explicit
     if cid:
         return f"https://www.google.com/maps?cid={cid}"
-    return fallback
+    if re.fullmatch(r"[A-Za-z0-9_-]{8,256}", place):
+        return f"https://www.google.com/maps/search/?api=1&query_place_id={place}"
+    # A submitted URL is not independent provider evidence.
+    return None
 
 
-def _normalize_candidate(result: dict[str, Any], fallback_gbp_url: str | None) -> GbpCandidate | None:
+def _normalize_candidate(result: dict[str, Any]) -> GbpCandidate | None:
     name = str(result.get("title") or result.get("name") or "").strip()
     if not name or len(name) > 240:
         return None
@@ -199,7 +210,7 @@ def _normalize_candidate(result: dict[str, Any], fallback_gbp_url: str | None) -
     return GbpCandidate(
         business_name=name,
         website_url=website,
-        public_gbp_url=_public_gbp_url(result, fallback_gbp_url),
+        public_gbp_url=_public_gbp_url(result),
         phone=phone,
         address=address,
         market=_market_from_result(result),
@@ -298,20 +309,20 @@ class LimitedGbpLookup:
         )
         site_link_place = allow_site_link_fallback and params["type"] == "place"
         result, only_address_places = await self._fetch_candidates(
-            self.provider, params, resolved_gbp_url, filter_address_places=site_link_place,
+            self.provider, params, filter_address_places=site_link_place,
         )
         if not only_address_places:
             return result
 
         search_params = self._request_params(site_url=site_url, signals=signals, gbp_url=None)
         fallback, _ = await self._fetch_candidates(
-            self.fallback_provider, search_params, None, filter_address_places=True,
+            self.fallback_provider, search_params, filter_address_places=True,
             lookup_reason=SITE_MAP_LINK_ADDRESS_ONLY,
         )
         return fallback
 
     async def _fetch_candidates(
-        self, provider: Provider, params: dict[str, str], fallback_gbp_url: str | None,
+        self, provider: Provider, params: dict[str, str],
         *, filter_address_places: bool, lookup_reason: LookupReason | None = None,
     ) -> tuple[GbpLookupResult, bool]:
         try:
@@ -340,7 +351,7 @@ class LimitedGbpLookup:
         address_places = 0
         for item in raw_candidates[:5]:
             try:
-                candidate = _normalize_candidate(item, fallback_gbp_url)
+                candidate = _normalize_candidate(item)
             except (TypeError, ValueError):
                 candidate = None
             if candidate is None:

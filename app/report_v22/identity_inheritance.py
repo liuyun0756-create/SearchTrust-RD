@@ -88,15 +88,16 @@ def inherit_identity(manifest, request, pinned: PinnedIdentity):
     old_website = host(pinned.gbp_website_url) if pinned.gbp_website_url else None
     current_website = host(match.record.website_url) if match and match.record.website_url else None
     country = original.country_code
+    # The saved GBP-to-GBP evidence must still be stable. A different phone
+    # on the website is not a change of the confirmed GBP branch.
     same_phone = (pinned.gbp_phone is None and bool(match) and match.record.phone is None)
     if country and pinned.gbp_phone and match and match.record.phone:
         old_phone = normalize_phone(pinned.gbp_phone, country).normalized_key
         same_phone = bool(old_phone and old_phone == normalize_phone(match.record.phone, country).normalized_key)
     branch_ok = bool(stable_branch and match and match.current
         and (match.domain_match is True or match.phone_match is True)
-        and match.domain_match is not False and match.phone_match is not False
+        and match.domain_match is not False
         and old_website == current_website and same_phone
-        and (not pinned.phone_matched or match.phone_match is True)
         and original.normalized_domain == current.normalized_domain
         and country == current.country_code)
 
@@ -168,8 +169,8 @@ def inherit_preflight_branch(manifest, request, pin: PinnedPreflightBranch):
         and saved.branch_ref in shared and current.selected_branch_ref in shared | {None} and same_keys
         and saved.domain == current.normalized_domain and (not saved.country_code or saved.country_code == current_country)
         and match and match.current and (match.domain_match is True or match.phone_match is True)
-        and match.domain_match is not False and match.phone_match is not False
-        and (not saved.phone_matched or match.phone_match is True) and old_host == new_host and same_phone
+        and match.domain_match is not False
+        and old_host == new_host and same_phone
     )
     mode = current.operating_model
     location = current.operating_location

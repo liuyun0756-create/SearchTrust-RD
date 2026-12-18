@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from app.preflight_v22.contact_phone import contact_phones
+
 Confidence = Literal["low", "medium", "high"]
 
 
@@ -37,6 +39,16 @@ class SiteSignals:
     markets: tuple[MarketSignal, ...]
     operating_models: tuple[TextSignal, ...]
     gbp_url: str | None
+
+
+def primary_phones(signals: SiteSignals) -> tuple[TextSignal, ...]:
+    """A primary CTA wins. Within other tiers keep genuine alternate business lines."""
+    if not signals.phones:
+        return ()
+    first = signals.phones[0]
+    if first.source == "primary_phone":
+        return (first,)
+    return tuple(s for s in signals.phones if s.source == first.source)
 
 
 _COUNTRY_CODES = {
@@ -83,14 +95,9 @@ def _visible_identity_signals(document: str) -> tuple[list[TextSignal], list[Tex
                     "low" if is_domain else "medium",
                 ))
             break
-    for match in re.findall(
-        r"(?:tel:|phone[:：]?\s*|call[:：]?\s*)(\+?[\d\s().-]{7,22})",
-        document,
-        re.IGNORECASE,
-    ):
-        value = " ".join(match.split()).strip()
-        if len(re.sub(r"\D", "", value)) >= 10:
-            phones.append(TextSignal(value, "visible_phone", "medium"))
+    for priority, value in contact_phones(document):
+        source = "primary_phone" if priority <= 1 else "visible_phone"
+        phones.append(TextSignal(value, source, "medium"))
     return names, phones
 
 
@@ -229,7 +236,21 @@ def extract_site_signals(html: str) -> SiteSignals:
 
     visible_names, visible_phones = _visible_identity_signals(html)
     names.extend(visible_names)
-    phones.extend(visible_phones)
+    # Header/footer contacts outrank structured data. Preserve a structured
+    # spelling of the same number and keep alternates for diagnostics.
+    primary = [p for p in visible_phones if p.source == "primary_phone"]
+    if primary:
+        # Multi-location menus may list a different city first. Prefer a
+        # number independently present in both the menu and business JSON-LD.
+        visible = {re.sub(r"\D", "", p.value)[-10:] for p in primary}
+        same = next((p for p in phones if re.sub(r"\D", "", p.value)[-10:] in visible), None)
+        if same:
+            primary.insert(0, TextSignal(same.value, "primary_phone", "high"))
+    phones = primary + phones + [p for p in visible_phones if p.source != "primary_phone"]
+    if not names and (title := re.search(r"<title\b[^>]*>([^<]+)</title>", html, re.I)):
+        text = " ".join(html_module.unescape(title[1]).split())
+        if 1 <= len(text) <= 240 and re.search(r"[|·]|\s[-–—]\s", text):
+            names.append(TextSignal(text, "page_title", "low"))
 
     operating_models: list[TextSignal] = []
     if has_address and has_service_area:
