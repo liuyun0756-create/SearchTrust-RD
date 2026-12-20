@@ -1,6 +1,11 @@
 """Small durable freeze intents; uncertainty never authorizes another write."""
-from datetime import datetime
+import asyncio
 import json
+import logging
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from redis.exceptions import WatchError
 
 from app.jobs_v22.errors import DeterministicJobError, TransientJobError, JobLeaseLost
 
@@ -13,7 +18,8 @@ def freeze_json_bytes(payload):
 
 
 class FreezeRecoveryGuard:
-    def __init__(self, *, rpc, redis, prefix, receipt, token, kind, ttl_seconds):
+    def __init__(self, *, rpc, redis, prefix, receipt, token, kind, ttl_seconds, enhanced=False):
+        self.enhanced = enhanced
         self.rpc, self.redis, self.receipt = rpc, redis, receipt
         self.token, self.kind, self.ttl = token, kind, ttl_seconds
         self.key = f"{prefix}:freeze-intent:{kind}:{receipt.job_id}:{receipt.run_generation}"
@@ -24,7 +30,8 @@ class FreezeRecoveryGuard:
 
     async def observe(self):
         r = self.receipt
-        value = await self.rpc.post("inspect_v22_capability_preparation", dict(
+        method = "inspect_v22_freeze_state" if self.enhanced else "inspect_v22_capability_preparation"
+        value = await self.rpc.post(method, dict(
             p_user_id=str(r.user_id), p_case_id=str(r.case_id), p_job_id=str(r.job_id),
             p_run_generation=r.run_generation, p_lease_token=str(self.token), p_kind=self.kind))
         if (not isinstance(value, dict) or value.get("job_id") != str(r.job_id)
@@ -33,6 +40,10 @@ class FreezeRecoveryGuard:
                 or type(value.get("lease_owned")) is not bool):
             raise self.unavailable()
         try:
+            if self.enhanced:
+                UUID(str(value["recovery_epoch"]))
+                if type(value.get("charge_reserved")) is not bool:
+                    raise ValueError()
             boot = datetime.fromisoformat(value["database_started_at"].replace("Z", "+00:00"))
             if boot.utcoffset() is None:
                 raise ValueError()
@@ -46,7 +57,14 @@ class FreezeRecoveryGuard:
             return
         try:
             saved = json.loads(saved)
-            if saved["version"] != 1:
+            if saved["version"] not in (1, 2):
+                raise ValueError()
+            if saved["version"] == 2:
+                # Pending v2 intents still require the stronger probe even
+                # when new archive writes have subsequently been disabled.
+                UUID(str(saved["recovery_epoch"]))
+                self.enhanced = True
+            if not isinstance(saved["database_started_at"], str):
                 raise ValueError()
             old_boot = datetime.fromisoformat(saved["database_started_at"].replace("Z", "+00:00"))
             if old_boot.utcoffset() is None:
@@ -58,8 +76,13 @@ class FreezeRecoveryGuard:
         # based on an interrupted acknowledgement and no duplicate freeze.
         if state["manifest_exists"] or state.get("status") not in {"queued", "running"} or not state["lease_owned"]:
             raise JobLeaseLost()
+        if self.enhanced and not state["charge_reserved"]:
+            raise self.unavailable()
         boot = datetime.fromisoformat(state["database_started_at"].replace("Z", "+00:00"))
-        if boot != old_boot:
+        # A backend SIGKILL can restart the cluster's children without
+        # changing pg_postmaster_start_time(). Unlogged state resets then.
+        crashed = saved["version"] == 2 and state["recovery_epoch"] != saved["recovery_epoch"]
+        if boot != old_boot or crashed:
             raise DeterministicJobError("V22_CAPABILITY_FREEZE_DATABASE_RESTARTED",
                 "Report storage restarted while preparing this task. Start a new analysis after review.")
 
@@ -71,8 +94,58 @@ class FreezeRecoveryGuard:
         # NX retains the boot observed before the FIRST possibly committed call.
         # Redis failure prevents the call. Never delete this marker on transport
         # failure; a new worker must reconcile it before any provider work.
-        saved = json.dumps(dict(version=1, database_started_at=state["database_started_at"]))
+        intent = dict(version=1, database_started_at=state["database_started_at"])
+        if self.enhanced:
+            if not state["charge_reserved"]:
+                raise self.unavailable()
+            intent.update(version=2, recovery_epoch=state["recovery_epoch"])
+        saved = json.dumps(intent)
         await self.redis.set(self.key, saved, ex=self.ttl, nx=True)
         if await self.redis.get(self.key) is None:
             raise self.unavailable()
         await self.reconcile_pending()
+
+
+class LargeFreezeSlot:
+    """Shared by all worker processes on this queue, independent of job ID.
+
+    Wait with preparation heartbeats still active. The outer worker deadline
+    cancels waiting; Redis expires the slot if the process disappears.
+    """
+    ttl = 240
+
+    def __init__(self, redis, prefix):
+        self.redis = redis
+        self.key = f"{prefix}:large-freeze:v1"
+        self.token = uuid4().hex.encode()
+
+    async def __aenter__(self):
+        while not await self.redis.set(self.key, self.token, nx=True, ex=self.ttl):
+            await asyncio.sleep(0.25)
+        return self
+
+    async def _update(self, *, release):
+        async with self.redis.pipeline(transaction=True) as pipe:
+            await pipe.watch(self.key)
+            if await pipe.get(self.key) not in (self.token, self.token.decode()):
+                raise JobLeaseLost()
+            pipe.multi()
+            if release:
+                pipe.delete(self.key)
+            else:
+                pipe.expire(self.key, self.ttl)
+            try:
+                if not (await pipe.execute())[0]:
+                    raise JobLeaseLost()
+            except WatchError:
+                raise JobLeaseLost() from None
+
+    async def renew(self):
+        await self._update(release=False)
+
+    async def __aexit__(self, *_):
+        try:
+            await self._update(release=True)
+        except Exception:
+            # Losing a cleanup response must not turn a committed report into a refund.
+            logging.getLogger(__name__).warning("large freeze slot release deferred to expiry")

@@ -18,7 +18,7 @@ async def enabled():
 async def service():
     async with httpx.AsyncClient() as client:
         try:
-            repo = IdentityReviewRepository(url=settings.V22_SUPABASE_URL,
+            repo = IdentityReviewRepository(archive_key=settings.V22_FREEZE_ARCHIVE_KEY, url=settings.V22_SUPABASE_URL,
                 service_role_key=settings.V22_SUPABASE_SERVICE_ROLE_KEY.get_secret_value(), http_client=client)
             yield IdentityReviewService(repo, lookup_factory=lambda: build_identity_gbp_lookup(settings))
         except DeterministicJobError:

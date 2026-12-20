@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from app.jobs_v22.freeze_archive import PrivateSources, archived, restore, receipt, unavailable
 from app.jobs_v22.capability_inputs import generation_recipe
 from app.jobs_v22.digest import canonical_json_bytes, verified_request_digest, verified_canonical_json_bytes
 from app.jobs_v22.verified_input_resolver import VerifiedRpcClient
@@ -48,7 +49,8 @@ class IdentityReviewCommand(StrictModel):
 
 
 class IdentityReviewRepository:
-    def __init__(self, **kwargs):
+    def __init__(self, *, archive_key=None, **kwargs):
+        self.archive_key = archive_key
         self.rpc = VerifiedRpcClient(**kwargs, max_response_bytes=30_000_000,
             prefix='V22_IDENTITY_REVIEW', total_timeout_seconds=60)
 
@@ -56,6 +58,8 @@ class IdentityReviewRepository:
         names = {'workspace':'get_v22_identity_workspace', 'ledger':'save_v22_identity_lookup_ledger',
             'lookup':'save_v22_identity_lookup_result', 'preview':'prepare_v22_public_reassessment',
             'commit':'commit_v22_public_reassessment', 'prepared':'get_v22_public_reassessment'}
+        if operation == "preview" and "p_archive_signature" in values:
+            names[operation] = "prepare_v22_archived_reassessment"
         if operation not in names:
             raise ValueError('INVALID')
         args = dict(p_user_id=str(command.user_id), p_case_id=str(command.case_id), p_report_id=str(command.report_id))
@@ -121,7 +125,15 @@ class IdentityReviewService:
         bundle = await self.repository.call('workspace', command)
         if not bundle:
             raise ValueError('UNAVAILABLE')
-        base, value = validated_base(bundle['report'], bundle['request'])
+        original = bundle['request']
+        projected = archived(original)
+        if projected:
+            manifest = bundle['report']['input_manifest']
+            if (manifest['user_id'] != str(command.user_id) or manifest['case_id'] != str(command.case_id)
+                    or bundle['report']['id'] != str(command.report_id)):
+                raise ValueError('CONFLICT')
+            original = await restore(original, manifest, PrivateSources(self.repository.rpc))
+        base, value = validated_base(bundle['report'], original)
         if (base.id != command.report_id or base.input_manifest.user_id != command.user_id
                 or base.input_manifest.case_id != command.case_id):
             raise ValueError('UNAVAILABLE')
@@ -185,5 +197,15 @@ class IdentityReviewService:
             difference={k:[c.model_dump(mode='json') for c in v] if k in {'before','after'} else v for k,v in diff.items()},
             expected_identity_revision=command.expected_identity_revision,
             expected_delivery_revision=command.expected_delivery_revision)
-        return await self.repository.call('preview', command, p_request_id=str(command.request_id),
+        extra = {}
+        if projected:
+            # A reassessment can change identity, never the archived source set.
+            reduced = updated.model_dump(mode="json")
+            if reduced["evidence_input"] != original["evidence_input"] or not self.repository.archive_key:
+                raise unavailable()
+            reduced["evidence_input"] = bundle["request"]["evidence_input"]
+            extra["p_archive_digest"] = verified_request_digest(reduced)
+            extra["p_archive_signature"] = receipt(self.repository.archive_key.get_secret_value(),
+                after.input_manifest.model_dump(mode="json"), reduced)
+        return await self.repository.call('preview', command, p_request_id=str(command.request_id), **extra,
             p_preview=proof, p_canonical=verified_canonical_json_bytes(proof).decode())
