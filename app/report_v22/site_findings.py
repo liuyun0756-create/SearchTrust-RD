@@ -1,7 +1,7 @@
 """Observed HTTP/meta/title facts, without business-qualification conclusions."""
 from collections import defaultdict
 import re
-from urllib.parse import urldefrag
+from urllib.parse import unquote_plus, urldefrag, urlsplit
 
 from app.report_v22.evidence_adapters.site_counts import eligible_html
 from app.report_v22.findings_common import decision
@@ -9,7 +9,17 @@ from app.report_v22.findings_models import RuleTarget
 from app.report_v22.public_rule_catalog import HTTP, NOINDEX, TITLE
 
 
-def evaluate(view, *, sampling_quality=False, exclude_system_pages=False, rate_limit_is_unknown=False):
+def title_page_key(url: str) -> str:
+    """Collapse archive facets for title comparison, never content identifiers or HTTP checks."""
+    parts = urlsplit(url)
+    keep = [pair for pair in parts.query.split("&")
+            if unquote_plus(pair.partition("=")[0]).casefold() not in
+            {"author", "tag", "category", "filter", "sort", "orderby", "order"}]
+    return parts._replace(query="&".join(keep), fragment="").geturl()
+
+
+def evaluate(view, *, sampling_quality=False, exclude_system_pages=False, rate_limit_is_unknown=False,
+             deduplicate_filters=False):
     if not view.available("site"):
         for rule in (HTTP, NOINDEX, TITLE):
             yield decision(view, rule, RuleTarget(kind="site"), "not_checked", view.missing_reason("site"))
@@ -80,6 +90,16 @@ def evaluate(view, *, sampling_quality=False, exclude_system_pages=False, rate_l
             ambiguous = True
             continue
         groups[records[0][1]].append((final, records))
+    if deduplicate_filters:
+        # After resolving conflicting observations of each exact URL, use one
+        # original evidence group per archive page. Never manufacture a URL.
+        for title, group in groups.items():
+            unique = {}
+            for final, records in group:
+                key = title_page_key(final)
+                if final == key or key not in unique:
+                    unique[key] = (final, records)
+            groups[title] = list(unique.values())
     duplicate_groups = 0
     comparable = sum(len(group) for group in groups.values())
     for title, group in sorted(groups.items()):
