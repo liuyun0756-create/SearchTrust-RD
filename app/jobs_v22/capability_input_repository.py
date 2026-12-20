@@ -10,6 +10,7 @@ import httpx
 from app.jobs_v22.capability_inputs import generation_recipe, validate_generation_input
 from app.jobs_v22.capability_runtime_models import CapabilityTaskRequest
 from app.jobs_v22.digest import canonical_json_bytes, request_digest, verified_canonical_json_bytes
+from app.jobs_v22.freeze_archive import PrivateSources, archived, restore
 from app.jobs_v22.errors import DeterministicJobError
 from app.jobs_v22.verified_input_resolver import VerifiedRpcClient
 from app.report_v22.capability import AnalysisInputManifest, CapabilityReport
@@ -124,7 +125,10 @@ class SupabaseCapabilityInputRepository:
                 if raw["request"] is not None or raw["previous_report"] is not None or completed.input_manifest!=manifest:
                     raise ValueError("Invalid completed result")
             else:
-                manifest,value=validate_generation_input(manifest,raw["request"],raw["previous_report"])
+                restored = raw["request"]
+                if archived(restored):
+                    restored = await restore(restored, raw["manifest"], PrivateSources(self.rpc))
+                manifest,value=validate_generation_input(manifest,restored,raw["previous_report"])
             frozen=FrozenCapabilityInput(manifest=manifest,request=value,previous_report=raw["previous_report"],completed_report=completed)
             _SEALS[frozen]=(run_generation,_digest(frozen))
             return frozen

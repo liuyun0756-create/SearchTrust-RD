@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import re
+from contextlib import nullcontext
 from copy import copy
 from time import monotonic
 from uuid import UUID, uuid4
@@ -21,7 +22,9 @@ from app.jobs_v22.checkpoints import JobCheckpoints
 from app.jobs_v22.cost_ledger import JobCostLedger
 from app.jobs_v22.digest import canonical_json_bytes, verified_request_digest
 from app.jobs_v22.errors import DurableJobError, JobLeaseLost, DeterministicJobError
-from app.jobs_v22.freeze_safety import DEFAULT_FREEZE_MAX_INPUT_BYTES, FreezeRecoveryGuard, freeze_json_bytes
+from app.jobs_v22.freeze_archive import MODES, PrivateSources, pack
+from app.jobs_v22.freeze_safety import (DEFAULT_FREEZE_MAX_INPUT_BYTES, FreezeRecoveryGuard,
+                                        LargeFreezeSlot, freeze_json_bytes)
 from app.jobs_v22.models import utc_now
 from app.report_v22.identity_inheritance_contract import MANIFEST_SCHEMA as INHERITED_MANIFEST_SCHEMA
 from app.report_v22.customer_review_sample import MANIFEST_SCHEMA as CUSTOMER_REVIEWS_MANIFEST
@@ -79,6 +82,9 @@ async def _fail_preparation(rpc, receipt, attempt_count, error, pulse, ledger, s
     if (not isinstance(status, dict) or status.get("job_id") != str(receipt.job_id)
             or status.get("run_generation") != receipt.run_generation
             or status.get("status") not in {"queued", "running"}
+            or status.get("manifest_exists", False) is not False
+            or status.get("lease_owned", True) is not True
+            or status.get("charge_reserved", True) is not True
             or type(status.get("revision")) is not int or status["revision"] < 1
             or type(status.get("progress")) is not int or not 0 <= status["progress"] <= 100):
         raise Retry(defer=30)
@@ -157,7 +163,9 @@ class LeaseCheckpoints(JobCheckpoints):
 class LeasedPreparationRpc:
     """Wrap only the freeze call; all validation remains in the real repository."""
     def __init__(self, rpc, *, token, before_freeze, kind="acquisition",
-                 max_input_bytes=DEFAULT_FREEZE_MAX_INPUT_BYTES, cost_snapshot=None, recovery=None):
+                 max_input_bytes=DEFAULT_FREEZE_MAX_INPUT_BYTES, cost_snapshot=None, recovery=None,
+                 archive_key=None, slot=None, serialize_bytes=0):
+        self.archive_key, self.slot, self.serialize_bytes = archive_key, slot, serialize_bytes
         self.rpc = rpc
         self.token = token
         self.before_freeze = before_freeze
@@ -173,24 +181,42 @@ class LeasedPreparationRpc:
         if name == "prepare_v22_capability_analysis_input":
             counters = await (self.cost_snapshot() if self.cost_snapshot is not None else self.before_freeze())
             payload = dict(p_lease_token=str(self.token), p_cost_counters=counters, p_input=body)
-            self.check_size(payload)
-            if self.recovery is not None:
-                await self.recovery.arm()
-            if self.cost_snapshot is not None:
-                counters = await self.before_freeze()
+            original_size = self.check_size(payload)
+            original_body = body
+            if self.archive_key is not None and self.kind in MODES:
+                if body["p_manifest"]["mode"] != self.kind:
+                    raise self.rpc.invalid()
+                body = await pack(body, PrivateSources(self.rpc), self.archive_key.get_secret_value())
+            use_slot = self.slot and self.serialize_bytes and original_size >= self.serialize_bytes
+            wait_start = monotonic() if use_slot else None
+            async with (self.slot if use_slot else nullcontext()):
+                waited_ms = int((monotonic() - wait_start) * 1000) if use_slot else 0
+                if self.recovery is not None:
+                    await self.recovery.arm()
+                if use_slot:
+                    await self.slot.renew()
+                if self.cost_snapshot is not None:
+                    counters = await self.before_freeze()
+                    if body is not original_body:
+                        original_size = self.check_size(dict(payload, p_cost_counters=counters))
                 payload = dict(p_lease_token=str(self.token), p_cost_counters=counters, p_input=body)
-                self.check_size(payload)
-            metrics = _freeze_metrics(body, payload)
-            _log_freeze("started", 0, metrics)
-            started = monotonic()
-            try:
-                return await self.rpc.post(f"freeze_v22_{self.kind}_preparation", payload)
-            except DurableJobError as exc:
-                if exc.retryable and self.recovery is not None:
-                    await self.recovery.reconcile_pending()
-                raise
-            finally:
-                _log_freeze("finished", max(int((monotonic()-started)*1000), 0), metrics)
+                size = self.check_size(payload)
+                metrics = _freeze_metrics(body, payload)
+                archived = "p_archive" in body
+                if use_slot or archived:
+                    logger.info("freeze transport archived=%s logical_bytes=%d wire_bytes=%d slot_wait_ms=%d",
+                                archived, original_size, size, waited_ms)
+                _log_freeze("started", 0, metrics)
+                started = monotonic()
+                try:
+                    method = f"freeze_v22_archived_{self.kind}" if archived else f"freeze_v22_{self.kind}_preparation"
+                    return await self.rpc.post(method, payload)
+                except DurableJobError as exc:
+                    if exc.retryable and self.recovery is not None:
+                        await self.recovery.reconcile_pending()
+                    raise
+                finally:
+                    _log_freeze("finished", max(int((monotonic()-started)*1000), 0), metrics)
         return await self.rpc.post(name, body)
 
     def check_size(self, payload):
@@ -200,6 +226,7 @@ class LeasedPreparationRpc:
                 size, self.max_input_bytes)
             raise DeterministicJobError("V22_CAPABILITY_FREEZE_TOO_LARGE",
                 "The saved sources are too large to prepare safely. Review the collection scope before starting again.")
+        return size
 
 
 async def prepare_v22_acquisition(ctx, job_id_value: str, run_generation: int):
@@ -309,10 +336,13 @@ async def _prepare(ctx, job_id_value: str, run_generation: int, *, kind="acquisi
     await pulse()
     repository = copy(preparer.repository)
     recovery = FreezeRecoveryGuard(rpc=rpc, redis=ctx["redis"], prefix=prefix,
+        enhanced=ctx.get("freeze_archive_key") is not None,
         receipt=receipt, token=token, kind=kind, ttl_seconds=ctx["state_ttl_seconds"])
     repository.rpc = LeasedPreparationRpc(rpc, token=token, before_freeze=before_freeze, kind=kind,
         max_input_bytes=ctx.get("capability_freeze_max_input_bytes", DEFAULT_FREEZE_MAX_INPUT_BYTES),
-        cost_snapshot=cost_snapshot, recovery=recovery)
+        cost_snapshot=cost_snapshot, recovery=recovery, archive_key=ctx.get("freeze_archive_key"),
+        slot=LargeFreezeSlot(ctx["redis"], prefix) if ctx.get("freeze_serialize_bytes") else None,
+        serialize_bytes=ctx.get("freeze_serialize_bytes", 0))
     owned = copy(preparer)
     owned.repository = repository
     async def report_stage(stage):
@@ -355,7 +385,7 @@ async def _prepare(ctx, job_id_value: str, run_generation: int, *, kind="acquisi
             await asyncio.gather(operation, heartbeat_task, lost_task, return_exceptions=True)
             await record_attempt()
             return await _fail_preparation(rpc, receipt, claim.attempt_count, exc, pulse, ledger,
-                status_reader=recovery.observe if kind == "first_service" else None)
+                status_reader=recovery.observe if kind == "first_service" or recovery.enhanced else None)
         # Unknown freeze/handoff outcomes and lease loss still require SQL
         # recovery, never a speculative refund. Transient failures retry.
         raise Retry(defer=30) from None

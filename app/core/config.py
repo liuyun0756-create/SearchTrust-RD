@@ -7,12 +7,13 @@ All values can be overridden with environment variables or a .env file.
 
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 from functools import lru_cache
 from typing import Annotated
 
 import httpx
-from pydantic import AfterValidator, Field, SecretStr, field_validator
+from pydantic import AfterValidator, Field, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -106,6 +107,9 @@ class Settings(BaseSettings):
     V22_SUPABASE_URL: str = Field(default="")
     V22_SUPABASE_SERVICE_ROLE_KEY: SecretStr = Field(default="", repr=False)
     V22_RESULT_PERSISTENCE_TIMEOUT_SECONDS: Annotated[int, Field(ge=5, le=120)] = 30
+    V22_FREEZE_ARCHIVE_KEY: SecretStr = Field(default="", repr=False)
+    V22_FREEZE_ARCHIVE_WRITE: bool = False
+    V22_FREEZE_SERIALIZE_BYTES: Annotated[int, Field(ge=0)] = 8_000_000
     V22_CAPABILITY_FREEZE_MAX_INPUT_BYTES: Annotated[int, Field(ge=1)] = 40_000_000
     V22_CALLBACK_CLOCK_SKEW_SECONDS: Annotated[int, Field(ge=30, le=900)] = 300
     V22_CALLBACK_TIMEOUT_SECONDS: Annotated[int, Field(ge=1, le=30)] = 5
@@ -204,6 +208,14 @@ class Settings(BaseSettings):
     )
 
     # ── Validators ────────────────────────────────────────────────────────────
+    @field_validator("V22_FREEZE_ARCHIVE_WRITE")
+    @classmethod
+    def require_archive_key(cls, enabled: bool, info: ValidationInfo) -> bool:
+        secret = info.data.get("V22_FREEZE_ARCHIVE_KEY")
+        if enabled and (not secret or not re.fullmatch("[0-9a-f]{64}", secret.get_secret_value())):
+            raise ValueError("Archived writes require a dedicated 32-byte lowercase hex key")
+        return enabled
+
     @field_validator(
         "V22_CALLBACK_URL",
         "V22_DIFY_API_URL",
