@@ -132,21 +132,48 @@ def _maps_priority(url: str) -> int | None:
 class _MapsLinks(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self.best: str | None = None
-        self.priority = 6
+        self.links: dict[str, int] = {}
+        self.in_json_ld = False
+
+    def collect(self, url: str) -> None:
+        url = url.strip()
+        if not url.lower().startswith("https://") or url in self.links:
+            return
+        priority = _maps_priority(url)
+        if priority is not None:
+            self.links[url] = priority
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         # HTMLParser decodes character references *after* finding the attribute
         # boundary. Do not unescape the document or unquote URL components here.
+        if tag == "script":
+            mime = dict(attrs).get("type") or ""
+            self.in_json_ld = mime.partition(";")[0].strip().lower() == "application/ld+json"
         for key, value in attrs:
-            if key not in {"href", "src"} or not value or self.priority == 0:
-                continue
-            url = value.strip()
-            if not url.lower().startswith("https://"):
-                continue
-            priority = _maps_priority(url)
-            if priority is not None and priority < self.priority:
-                self.best, self.priority = url, priority
+            if key in {"href", "src"} and value:
+                self.collect(value)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self.in_json_ld = False
+
+    def handle_data(self, data: str) -> None:
+        if not self.in_json_ld:
+            return
+        # Script text is raw, unlike HTML attributes. Decode entities in the
+        # URL after parsing JSON; never search arbitrary executable JavaScript.
+        try:
+            records = _records(json.loads(data))
+        except (ValueError, RecursionError):
+            return
+        for record in records:
+            for field in ("hasMap", "sameAs"):
+                value = record.get(field)
+                for link in value if isinstance(value, list) else [value]:
+                    if isinstance(link, dict):
+                        link = link.get("@id") or link.get("url")
+                    if isinstance(link, str):
+                        self.collect(html_module.unescape(link))
 
 
 def _maps_url(document: str) -> str | None:
@@ -157,7 +184,7 @@ def _maps_url(document: str) -> str | None:
     except (AssertionError, ValueError):
         # Malformed markup must not turn a partial parse into branch evidence.
         return None
-    return parser.best
+    return min(parser.links, key=parser.links.__getitem__, default=None)
 
 
 def _records(value: Any) -> list[dict[str, Any]]:

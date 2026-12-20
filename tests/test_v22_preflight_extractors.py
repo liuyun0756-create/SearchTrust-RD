@@ -83,3 +83,42 @@ def test_existing_google_cid_links_stay_intact():
     for cid in ("14712879357149848435", "3959786852779329755", "8338722687629414135"):
         url = f"https://www.google.com/maps?cid={cid}"
         assert extract_site_signals(f'<a href="{url}">Map</a>').gbp_url == url
+
+
+def test_json_ld_same_as_and_has_map_preserve_links_missing_from_attributes():
+    from app.preflight_v22.extractors import _MapsLinks
+
+    direct = "https://google.com/maps/place/Art+Douglas/data=!1s0x8094594e38bf8813:0xb9257ef324154063"
+    attr = direct.replace("google.com", "www.google.com")
+    short = "https://maps.app.goo.gl/ntd1bouKVgoj6rGc8"
+    document = f"""
+    <script type="application/ld+json">
+      {{"@context": {{"@vocab": "http://schema.org/"}}, "@type": "Plumber",
+        "sameAs": ["https://example.org/", "{direct}"]}}
+    </script>
+    <a href="{attr}">Map</a>
+    <script type="application/ld+json">
+      {{"@type":"LocalBusiness","hasMap":"{short}"}}
+    </script>"""
+    parser = _MapsLinks()
+    parser.feed(document)
+    parser.close()
+    assert list(parser.links) == [direct, attr, short]
+    assert extract_site_signals(document).gbp_url == direct
+    assert extract_site_signals(f"""<script type="application/ld+json">
+        {{"hasMap":"{short}"}}</script>""").gbp_url == short
+
+
+def test_json_ld_only_trusts_structured_map_fields_and_valid_google_hosts():
+    document = """
+    <script>let source = {"hasMap":"https://google.com/maps?cid=1"};</script>
+    <script type="application/ld+json">not JSON https://google.com/maps?cid=2</script>
+    <script type="application/ld+json">{"description":"https://google.com/maps?cid=3",
+      "sameAs":"https://google.com.example.org/maps?cid=4"}</script>"""
+    assert extract_site_signals(document).gbp_url is None
+    document += """
+    <script type="application/ld+json">[{"@graph":[{"hasMap":{"@id":
+      "https://google.com/maps/place/Rod&#39;s/data=!1s0x1:0x2?hl=en&amp;entry=ttu"}}]}]</script>"""
+    assert extract_site_signals(document).gbp_url == (
+        "https://google.com/maps/place/Rod's/data=!1s0x1:0x2?hl=en&entry=ttu"
+    )
