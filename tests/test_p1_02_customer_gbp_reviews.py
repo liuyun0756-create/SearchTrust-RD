@@ -207,7 +207,7 @@ async def test_automatic_pin_to_observed_customer_metrics(monkeypatch):
     source.payload=CustomerPublicGbpSnapshotV2.model_validate_json(canonical_json_bytes(raw))
     q.evidence_input.sources[q.evidence_input.sources.index(source)]=seal(source)
     base,q=prepare_reasons_input(*prepare_comparison_input(*reseal(base,q)))
-    candidate=SimpleNamespace(website_url=site, public_gbp_url=str(identity.public_gbp_url), market=None,
+    candidate=SimpleNamespace(website_url=site, public_gbp_url=str(identity.public_gbp_url), market=SimpleNamespace(country_code="US", display_name="Austin"),
         address=None, phone=source.payload.record.fields.phone.value, business_name="Demo")
     option,=branch_options(preflight_id=UUID(int=5),snapshot=SimpleNamespace(normalized_site_url=site,html="<html></html>"),
         signals=SimpleNamespace(phones=[]),candidates=[candidate],key="fixture",ttl_seconds=900,now=NOW,automatic=True)

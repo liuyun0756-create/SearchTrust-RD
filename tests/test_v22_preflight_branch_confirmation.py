@@ -70,7 +70,7 @@ def test_offer_requires_same_entity_evidence_and_keeps_original_expiry(monkeypat
 
 
 def test_signed_auto_policy_requires_single_cid_and_domain():
-    candidate = SimpleNamespace(public_gbp_url="https://www.google.com/maps?cid=701", market=None, phone=None,
+    candidate = SimpleNamespace(public_gbp_url="https://www.google.com/maps?cid=701", market=SimpleNamespace(country_code="US", display_name="Austin"), phone=None,
         address="1 Example Street", business_name="Example Plumbing", website_url="https://example.test/")
     def policies(items, eligible=True):
         options = branch_options(preflight_id=UUID(int=4), snapshot=SimpleNamespace(

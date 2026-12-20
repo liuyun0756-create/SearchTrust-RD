@@ -77,10 +77,12 @@ def branch_options(*, preflight_id, snapshot, signals, candidates, key, ttl_seco
             mode_material=sorted(mode_material(evidence)), mode_evidence_complete=not notes)
         # This is eligibility, not a human attestation. Only sign a single
         # unambiguous result, before the UI discards conflicting candidates.
-        if (automatic and len(candidates) == 1 and domain_match is True and keys.get("cid") == branch
+        if (automatic and candidate.market and len(candidates) == 1 and domain_match is True and keys.get("cid") == branch
                 and 1 <= len(branch) <= 20 and not branch.startswith("0") and len(parse_qs(urlsplit(candidate.public_gbp_url).query).get("cid", [])) <= 1
                 and (not keys.get("data_id") or data_cid(keys["data_id"]) == branch)):
             proof["auto_policy"] = "unique_cid_domain_v1"
+            proof["auto_market"] = {field: getattr(candidate.market, field, None)
+                                    for field in ("display_name", "country_code", "region", "city")}
         token = signed_evidence(proof, key)
         if token is None or (candidate.address and len(candidate.address) > 1000) or not 1 <= len(candidate.business_name) <= 240:
             continue

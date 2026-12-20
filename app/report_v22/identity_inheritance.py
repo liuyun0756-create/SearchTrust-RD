@@ -53,6 +53,7 @@ class PreflightBranchEvidence(StrictModel):
     mode_material: list[list[str]]
     mode_evidence_complete: bool
     auto_policy: Literal['unique_cid_domain_v1'] | None = None
+    auto_market: dict[str, str | None] | None = None
     receipt_source: Literal["automatic"] | None = None
 
 
@@ -70,7 +71,7 @@ class PinnedPreflightBranch(StrictModel):
     @model_validator(mode="after")
     def validate_automatic_source(self):
         saved = self.evidence
-        if saved.receipt_source and (not saved.auto_policy or self.operating_mode is not None or self.customers_can_visit
+        if saved.receipt_source and (not saved.auto_policy or not saved.auto_market or self.operating_mode is not None or self.customers_can_visit
                 or not saved.gbp_website_url or host(saved.gbp_website_url) != saved.domain
                 or saved.entity_keys.get("cid") != saved.branch_ref
                 or not saved.branch_ref.isascii() or not saved.branch_ref.isdigit()):
