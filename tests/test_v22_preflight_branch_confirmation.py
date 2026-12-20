@@ -67,3 +67,23 @@ def test_offer_requires_same_entity_evidence_and_keeps_original_expiry(monkeypat
     assert decoded["observed_at"] == now.isoformat()
     assert decoded["expires_at"] == (now + timedelta(seconds=900)).isoformat()
     assert decoded["entity_keys"] == {"cid": "701"}
+
+
+def test_signed_auto_policy_requires_single_cid_and_domain():
+    candidate = SimpleNamespace(public_gbp_url="https://www.google.com/maps?cid=701", market=SimpleNamespace(country_code="US", display_name="Austin"), phone=None,
+        address="1 Example Street", business_name="Example Plumbing", website_url="https://example.test/")
+    def policies(items, eligible=True):
+        options = branch_options(preflight_id=UUID(int=4), snapshot=SimpleNamespace(
+            normalized_site_url="https://example.test/", html="<html></html>"), signals=SimpleNamespace(phones=[]),
+            candidates=items, key="local-only-token", ttl_seconds=900, automatic=eligible)
+        return [json.loads(base64.urlsafe_b64decode(b.evidence_token.split(".")[0]+"==")).get("auto_policy")
+                for b in options]
+    assert policies([candidate]) == ["unique_cid_domain_v1"]
+    assert policies([candidate], False) == [None]
+    other = SimpleNamespace(**{**vars(candidate),"public_gbp_url":"https://www.google.com/maps?cid=702"})
+    assert policies([candidate, other]) == [None, None]
+    other.website_url = "https://wrong.test"
+    assert policies([candidate, other]) == [None]
+    assert not any(policies([other]))
+    candidate.public_gbp_url = "https://www.google.com/maps?place_id=ChIJxxxyyy"
+    assert not any(policies([candidate]))

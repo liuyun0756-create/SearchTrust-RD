@@ -122,10 +122,17 @@ class PreflightService:
             gbp_result=gbp_result,
         )
         from app.preflight_v22.keyword_suggestions import saved_keyword_suggestions
-        from app.preflight_v22.branch_confirmation import branch_options
+        from app.preflight_v22.branch_confirmation import branch_options, entity_keys
         preflight_id = uuid4()
+        unique = candidates.identities[0] if len(candidates.identities) == 1 else None
+        expected = entity_keys(selected_gbp_url) if selected_gbp_url else {}
+        resolved = entity_keys(str(unique.business.public_gbp_url)) if unique and unique.business.public_gbp_url else {}
+        automatic = bool(gbp_result.single_raw_result and unique and unique.confidence == "high"
+            and not unique.requires_confirmation and "cid" in resolved
+            and (not selected_gbp_url or gbp_result.lookup_reason == "site_map_link_address_only" and not user_gbp_url
+                 or expected and all(resolved.get(k) == v for k, v in expected.items())))
         branches = branch_options(preflight_id=preflight_id, snapshot=site_snapshot, signals=signals,
-            candidates=gbp_result.candidates, key=settings.V22_INTERNAL_API_TOKEN.get_secret_value(),
+            candidates=gbp_result.candidates, automatic=automatic, key=settings.V22_INTERNAL_API_TOKEN.get_secret_value(),
             ttl_seconds=settings.V22_PREFLIGHT_CACHE_TTL_SECONDS)
         response = PreflightResponse(
             branch_options=branches or None,
