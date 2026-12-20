@@ -184,3 +184,67 @@ async def test_customer_review_provider_attempts_are_bounded_and_checkpointed(ca
         assert sum(c.operation in {LOOKUP_OPERATION, OPERATION} for c in (await ledger.ensure()).claims) == expected_attempts
         assert b"A reply that cannot be exported" not in canonical_json_bytes(result)
         assert len(result.reviews) == (30 if case=="bound" else 0)
+
+
+@pytest.mark.anyio
+async def test_automatic_pin_to_observed_customer_metrics(monkeypatch):
+    import base64
+    import json
+    from findings_helpers import seal
+    from app.preflight_v22.branch_confirmation import branch_options
+    from app.report_v22.identity_inheritance import PinnedPreflightBranch, inherit_preflight_branch
+    from app.report_v22.public_gbp_models import CustomerPublicGbpSnapshotV2
+    from test_p1_01_keyword_visibility import reseal
+    from app.report_v22.gbp_comparison import prepare_comparison_input
+
+    monkeypatch.setattr("httpx.AsyncClient.send", lambda *a, **kw: pytest.fail("network forbidden"))
+    base,q=comparison_input()
+    identity=q.business_identity
+    site="https://"+identity.normalized_domain+"/"
+    source=next(s for s in q.evidence_input.sources if s.kind=="public_gbp")
+    raw=source.payload.model_dump(mode="json")
+    raw["record"]["fields"]["website_url"]={"state":"observed","value":site}
+    source.payload=CustomerPublicGbpSnapshotV2.model_validate_json(canonical_json_bytes(raw))
+    q.evidence_input.sources[q.evidence_input.sources.index(source)]=seal(source)
+    base,q=prepare_reasons_input(*prepare_comparison_input(*reseal(base,q)))
+    candidate=SimpleNamespace(website_url=site, public_gbp_url=str(identity.public_gbp_url), market=None,
+        address=None, phone=source.payload.record.fields.phone.value, business_name="Demo")
+    option,=branch_options(preflight_id=UUID(int=5),snapshot=SimpleNamespace(normalized_site_url=site,html="<html></html>"),
+        signals=SimpleNamespace(phones=[]),candidates=[candidate],key="fixture",ttl_seconds=900,now=NOW,automatic=True)
+    evidence=json.loads(base64.urlsafe_b64decode(option.evidence_token.split(".")[0]+"=="))
+    assert evidence["auto_policy"]=="unique_cid_domain_v1"
+    evidence["preflight_id"]=UUID(evidence["preflight_id"])
+    evidence["receipt_source"]="automatic"
+    data=dict(id=CONFIRMATION,revision=1,confirmation_checksum="sha256:"+"a"*64,confirmed_by=base.user_id,
+        confirmed_at=base.evaluated_at,reason="automatic",operating_mode=None,customers_can_visit=False,evidence=evidence)
+    with pytest.raises(ValueError):
+        PinnedPreflightBranch(**{**data,"operating_mode":"service_area"})
+    m,q=inherit_preflight_branch(base,q,PinnedPreflightBranch(**data))
+    assert m.identity_inheritance.branch=="retained" and m.identity_inheritance.operating_model!="retained"
+    calls=[]
+    class Provider:
+        async def request(self,params,*,before_attempt,after_attempt):
+            await before_attempt(0,"fixture")
+            calls.append(params["engine"])
+            await after_attempt(0,"fixture",None)
+            if params["engine"]=="google_maps":
+                return SimpleNamespace(payload={"place_results":{"cid":"12345","data_id":DATA_ID}})
+            assert params["data_id"]==DATA_ID and params["sort_by"]=="newestFirst"
+            return SimpleNamespace(response_checksum="sha256:"+"a"*64,payload={
+                "search_parameters":{"data_id":DATA_ID,"sort_by":"newestFirst"},
+                "search_metadata":{"status":"Success","created_at":NOW.isoformat()},
+                "reviews":[dict(review_id=str(i),rating=5,iso_date=review(i).iso_date.isoformat(),
+                    response={"snippet":"Thanks"}) for i in range(10)]})
+    async with fakeredis.aioredis.FakeRedis() as redis:
+        args=dict(job_id=m.job_id, snapshot=eligible_profile(m,q).payload,branch_ref=option.ref,
+            checkpoints=JobCheckpoints(redis,prefix="auto",ttl_seconds=600),deadline_at=NOW+timedelta(minutes=10),
+            cost_ledger=JobCostLedger(redis,prefix="auto",job_id=m.job_id,ttl_seconds=600,
+                pricing=PricingCatalog(),job_created_at=NOW,clock=lambda:NOW))
+        stage=CustomerGbpReviewsStage(Provider(),clock=lambda:NOW)
+        collected=await stage.collect(**args)
+        assert await stage.collect(**args)==collected and calls==["google_maps","google_maps_reviews"]
+    m,q=bind_customer_review_sample(m,q,collected)
+    metrics=build_public_capability_report(m,q).gbp_comparison.rows[0].metrics
+    assert metrics["reviews_90d"].value==2
+    assert metrics["latest_review"].value==review(0).iso_date.isoformat()
+    assert (metrics["visible_replies"].numerator,metrics["visible_replies"].denominator)==(10,10)

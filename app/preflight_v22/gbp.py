@@ -51,6 +51,7 @@ class GbpLookupResult:
     message: str
     candidates: tuple[GbpCandidate, ...]
     lookup_reason: LookupReason | None = None
+    single_raw_result: bool = False
 
 
 _US_STATES = {
@@ -371,4 +372,6 @@ class LimitedGbpLookup:
                 (),
                 lookup_reason,
             ), bool(raw_candidates) and address_places == len(raw_candidates)
-        return GbpLookupResult("found", "GBP_FOUND", "Public GBP candidates were found.", candidates, lookup_reason), False
+        return GbpLookupResult("found", "GBP_FOUND", "Public GBP candidates were found.", candidates, lookup_reason,
+            single_raw_result=(len(raw_candidates) == 1 and not payload.get("serpapi_pagination")
+                and (local is None or isinstance(local, dict) or isinstance(local, list) and len(local) <= 1))), False
