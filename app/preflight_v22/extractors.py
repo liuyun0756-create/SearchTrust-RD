@@ -6,9 +6,13 @@ import html as html_module
 import json
 import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from typing import Any, Literal
+from urllib.parse import parse_qs, urlsplit
 
 from app.preflight_v22.contact_phone import contact_phones
+from app.preflight_v22.urls import validate_gbp_url
+from app.report_common.google_business import extract_data_id, extract_google_place_id
 
 Confidence = Literal["low", "medium", "high"]
 
@@ -101,21 +105,86 @@ def _visible_identity_signals(document: str) -> tuple[list[TextSignal], list[Tex
     return names, phones
 
 
+def _maps_priority(url: str) -> int | None:
+    """Prefer direct identifiers over short links, regardless of document order."""
+    try:
+        parsed = urlsplit(validate_gbp_url(url))
+    except ValueError:
+        return None
+    if parsed.scheme != "https":
+        return None
+    host, path = parsed.hostname, parsed.path
+    if host in {"google.com", "www.google.com", "google.ca", "www.google.ca", "maps.google.com"}:
+        if host != "maps.google.com" and path != "/maps" and not path.startswith("/maps/"):
+            return None
+        if extract_data_id(url):
+            return 0
+        cids = parse_qs(parsed.query).get("cid", [])
+        if len(cids) == 1 and cids[0].isascii() and cids[0].isdigit():
+            return 0
+        if extract_google_place_id(url):
+            return 1
+    if host == "search.google.com" and path == "/local/reviews" and extract_google_place_id(url):
+        return 2
+    return {"maps.app.goo.gl": 3, "goo.gl": 4, "share.google": 5}.get(host)
+
+
+class _MapsLinks(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: dict[str, int] = {}
+        self.in_json_ld = False
+
+    def collect(self, url: str) -> None:
+        url = url.strip()
+        if not url.lower().startswith("https://") or url in self.links:
+            return
+        priority = _maps_priority(url)
+        if priority is not None:
+            self.links[url] = priority
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        # HTMLParser decodes character references *after* finding the attribute
+        # boundary. Do not unescape the document or unquote URL components here.
+        if tag == "script":
+            mime = dict(attrs).get("type") or ""
+            self.in_json_ld = mime.partition(";")[0].strip().lower() == "application/ld+json"
+        for key, value in attrs:
+            if key in {"href", "src"} and value:
+                self.collect(value)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script":
+            self.in_json_ld = False
+
+    def handle_data(self, data: str) -> None:
+        if not self.in_json_ld:
+            return
+        # Script text is raw, unlike HTML attributes. Decode entities in the
+        # URL after parsing JSON; never search arbitrary executable JavaScript.
+        try:
+            records = _records(json.loads(data))
+        except (ValueError, RecursionError):
+            return
+        for record in records:
+            for field in ("hasMap", "sameAs"):
+                value = record.get(field)
+                for link in value if isinstance(value, list) else [value]:
+                    if isinstance(link, dict):
+                        link = link.get("@id") or link.get("url")
+                    if isinstance(link, str):
+                        self.collect(html_module.unescape(link))
+
+
 def _maps_url(document: str) -> str | None:
-    decoded = html_module.unescape(document or "")
-    patterns = (
-        r'https://(?:www\.)?google\.com/maps/[^\s\'"<>]*0x[0-9a-fA-F]+:0x[0-9a-fA-F]+[^\s\'"<>]*',
-        r'https://(?:www\.)?google\.com/maps/(?:dir|search|place)/[^\s\'"<>]*(?:destination_place_id|query_place_id|place_id)=[^\s\'"<>&]+[^\s\'"<>]*',
-        r'https://search\.google\.com/local/reviews\?[^\s\'"<>]*placeid=[^\s\'"<>&]+[^\s\'"<>]*',
-        r'https://maps\.app\.goo\.gl/[^\s\'"<>\)\]]+',
-        r'https://goo\.gl/maps/[^\s\'"<>\)\]]+',
-        r'https://share\.google/[^\s\'"<>\)\]]+',
-    )
-    for pattern in patterns:
-        match = re.search(pattern, decoded, re.IGNORECASE)
-        if match:
-            return match.group(0).rstrip("),.;]")
-    return None
+    parser = _MapsLinks()
+    try:
+        parser.feed(document or "")
+        parser.close()
+    except (AssertionError, ValueError):
+        # Malformed markup must not turn a partial parse into branch evidence.
+        return None
+    return min(parser.links, key=parser.links.__getitem__, default=None)
 
 
 def _records(value: Any) -> list[dict[str, Any]]:

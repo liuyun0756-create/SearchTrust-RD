@@ -42,6 +42,7 @@ class GbpCandidate:
     market: TargetMarket | None
     operating_model: OperatingModel | None
     categories: tuple[str, ...]
+    provider_data_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -212,6 +213,7 @@ def _normalize_candidate(result: dict[str, Any]) -> GbpCandidate | None:
         business_name=name,
         website_url=website,
         public_gbp_url=_public_gbp_url(result),
+        provider_data_id=str(result.get("data_id") or "").strip() or None,
         phone=phone,
         address=address,
         market=_market_from_result(result),
