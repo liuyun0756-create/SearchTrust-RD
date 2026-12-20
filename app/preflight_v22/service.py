@@ -21,6 +21,7 @@ from app.preflight_v22.candidates import CandidateSet, build_candidates
 from app.preflight_v22.extractors import SiteSignals, extract_site_signals
 from app.preflight_v22.fetcher import BoundedHomepageFetcher, HomepageFetchError, HomepageSnapshot
 from app.preflight_v22.gbp import GbpLookupResult, GoogleMapsUrlExpander, LimitedGbpLookup
+from app.report_common.google_business import data_cid
 from app.security_v22.logging import digest_suffix
 from app.security_v22.urls import UrlUnreachableError, normalize_site_url, validate_gbp_url
 from app.core.config import settings
@@ -127,6 +128,12 @@ class PreflightService:
         unique = candidates.identities[0] if len(candidates.identities) == 1 else None
         expected = entity_keys(selected_gbp_url) if selected_gbp_url else {}
         resolved = entity_keys(str(unique.business.public_gbp_url)) if unique and unique.business.public_gbp_url else {}
+        # The public URL retains only the CID. Compare the full data ID from
+        # the provider too; never fill missing evidence from the requested URL.
+        if "data_id" in expected and "cid" in resolved and len(gbp_result.candidates) == 1:
+            provider_id = gbp_result.candidates[0].provider_data_id
+            if provider_id and data_cid(provider_id) == resolved["cid"]:
+                resolved["data_id"] = provider_id
         automatic = bool(gbp_result.single_raw_result and unique and unique.confidence == "high"
             and not unique.requires_confirmation and "cid" in resolved
             and (not selected_gbp_url or gbp_result.lookup_reason == "site_map_link_address_only" and not user_gbp_url

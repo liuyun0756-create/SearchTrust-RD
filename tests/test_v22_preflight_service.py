@@ -313,3 +313,67 @@ async def test_service_marks_provider_modules_unavailable_without_failing_site()
     assert availability["competitor_analysis"] is False
     assert availability["pagespeed"] is False
     assert "SERP_PROVIDER_UNAVAILABLE" in {gap.gap_code for gap in result.data_gaps}
+
+
+ROD_LINK = (
+    "https://www.google.com/maps/place/Rod's+Plumbing+Service/@36.7908734,-119.8515653,17z/"
+    "data=!4m6!3m5!1s0x80945f6dff2cedb5:0xf05d86a12ec596d3!8m2!3d36.7908734!4d-119.8515653!16s%2Fg%2F11pbg6c3cs"
+)
+ROD_DATA_ID = "0x80945f6dff2cedb5:0xf05d86a12ec596d3"
+ROD_CID = "17320147768769353427"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("scenario", [
+    "literal", "entities", "curly", "encoded", "different_data_id", "missing_data_id",
+    "different_domain", "multiple", "paginated",
+])
+async def test_rod_maps_link_requires_independent_unique_branch(monkeypatch, scenario):
+    import base64
+
+    monkeypatch.setattr(settings, "V22_INTERNAL_API_TOKEN", SecretStr("local-test-key"))
+    site = "https://www.rodsplumbingservice.com/"
+    quote = {"entities": "&#39;", "curly": "’", "encoded": "%27"}.get(scenario, "'")
+    link = ROD_LINK.replace("'", quote)
+    if scenario == "entities":
+        link += "?hl=en&amp;entry=ttu"
+    document = f'<title>Rod\'s Plumbing Service</title><a href="{link}">Reviews</a>'
+    calls = []
+
+    async def provider(params):
+        calls.append(params)
+        record = {
+            "title": "Rod's Plumbing Service", "data_id": ROD_DATA_ID, "data_cid": ROD_CID,
+            "website": site, "address": "3327 W Sussex Way, Fresno, CA 93722", "type": "Plumber",
+        }
+        if scenario == "missing_data_id":
+            del record["data_id"]
+        if scenario == "different_data_id":
+            record["data_id"] = "0x1:0xf05d86a12ec596d3"  # Same low bits (CID) are not enough.
+        if scenario == "different_domain":
+            record["website"] = "https://another.example.com/"
+        if scenario == "multiple":
+            return {"local_results": [record, {**record, "title": "Other", "website": "https://other.example.com/",
+                                                "data_id": "0x2:0x3", "data_cid": "3"}]}
+        if scenario == "paginated":
+            return {"place_results": record, "serpapi_pagination": {"next": "more"}}
+        return {"place_results": record}
+
+    response = await PreflightService(
+        fetcher=FakeFetcher(HomepageSnapshot(site, site, 200, document)),
+        gbp_lookup=LimitedGbpLookup(provider=provider, configured=True),
+        cache=MemoryCache(), serpapi_configured=True, pagespeed_configured=False,
+    ).run(PreflightRequest(site_url=site))
+    assert [(call["type"], call.get("data_cid")) for call in calls] == [("place", ROD_CID)]
+    if scenario == "different_domain":
+        assert not response.branch_options
+        return
+    (branch,) = response.branch_options
+    assert branch.ref == ROD_CID and branch.domain_matched
+    proof = json.loads(base64.urlsafe_b64decode(branch.evidence_token.split(".")[0] + "=="))
+    assert proof["entity_keys"] == {"cid": ROD_CID}
+    if scenario in {"literal", "entities", "curly", "encoded"}:
+        assert proof["auto_policy"] == "unique_cid_domain_v1"
+        assert proof["auto_market"]["city"] == "Fresno"
+    else:
+        assert "auto_policy" not in proof

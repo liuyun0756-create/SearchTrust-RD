@@ -62,3 +62,24 @@ def test_extract_site_signals_retains_visible_identity_without_structured_data()
     assert signals.names[0].value == "Acme Plumbing"
     assert signals.names[0].confidence == "medium"
     assert signals.phones[0].source == "visible_phone"
+
+
+def test_maps_uses_complete_attributes_only_and_decodes_entities_once():
+    url = "https://www.google.com/maps/place/Rod&#39;s/data=!1s0x1:0x2?hl=en&amp;entry=ttu"
+    ignored = (
+        f'<!-- <a href="{url}"> -->'
+        f'<script>const link = "{url}"</script><p data-url="{url}">{url}</p>'
+        '<a href="https://google.com.example.org/maps/place/Other/data=!1s0x3:0x4"></a>'
+    )
+    assert extract_site_signals(ignored).gbp_url is None
+    for attr in (f'<iframe src="{url}"></iframe>', f"<a href='{url}'>Read reviews</a>"):
+        assert extract_site_signals(ignored + attr).gbp_url == (
+            "https://www.google.com/maps/place/Rod's/data=!1s0x1:0x2?hl=en&entry=ttu"
+        )
+
+
+def test_existing_google_cid_links_stay_intact():
+    # Allbritten, All Star and Lee's frozen branch keys.
+    for cid in ("14712879357149848435", "3959786852779329755", "8338722687629414135"):
+        url = f"https://www.google.com/maps?cid={cid}"
+        assert extract_site_signals(f'<a href="{url}">Map</a>').gbp_url == url
