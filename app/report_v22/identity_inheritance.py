@@ -1,5 +1,6 @@
 """Compare pinned identity evidence with the final saved acquisition sources."""
 from datetime import datetime
+from typing import Literal
 from uuid import UUID, uuid5, NAMESPACE_URL
 
 from pydantic import Field, model_validator
@@ -51,6 +52,9 @@ class PreflightBranchEvidence(StrictModel):
     phone_matched: bool
     mode_material: list[list[str]]
     mode_evidence_complete: bool
+    auto_policy: Literal['unique_cid_domain_v1'] | None = None
+    auto_market: dict[str, str | None] | None = None
+    receipt_source: Literal["automatic"] | None = None
 
 
 class PinnedPreflightBranch(StrictModel):
@@ -63,6 +67,16 @@ class PinnedPreflightBranch(StrictModel):
     operating_mode: OperatingMode | None
     customers_can_visit: bool
     evidence: PreflightBranchEvidence
+
+    @model_validator(mode="after")
+    def validate_automatic_source(self):
+        saved = self.evidence
+        if saved.receipt_source and (not saved.auto_policy or not saved.auto_market or self.operating_mode is not None or self.customers_can_visit
+                or not saved.gbp_website_url or host(saved.gbp_website_url) != saved.domain
+                or saved.entity_keys.get("cid") != saved.branch_ref
+                or not saved.branch_ref.isascii() or not saved.branch_ref.isdigit()):
+            raise ValueError("invalid automatic branch source")
+        return self
 
 
 def mode_material(evidence):
@@ -171,6 +185,7 @@ def inherit_preflight_branch(manifest, request, pin: PinnedPreflightBranch):
         and match and match.current and (match.domain_match is True or match.phone_match is True)
         and match.domain_match is not False
         and old_host == new_host and same_phone
+        and (not saved.receipt_source or match.domain_match is True and keys.get('cid') == saved.branch_ref)
     )
     mode = current.operating_model
     location = current.operating_location

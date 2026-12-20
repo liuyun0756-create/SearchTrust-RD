@@ -63,6 +63,7 @@ async def test_gbp_lookup_executes_one_search_and_normalizes_candidates() -> Non
     assert "example.com" in calls[0]["q"]
     assert result.status == "found"
     assert len(result.candidates) == 2
+    assert not result.single_raw_result
     assert result.candidates[0].business_name == "Acme Plumbing"
     assert result.candidates[0].market is not None
     assert result.candidates[0].market.city == "Austin"
@@ -307,6 +308,7 @@ async def test_preflight_rejects_address_places_without_rejecting_numeric_busine
     assert len(result.candidates) == expected_count
     assert result.status == ("found" if expected_count else "not_found")
     if expected_count:
+        assert result.single_raw_result
         assert result.candidates[0].business_name == title
     else:
         assert result.lookup_reason == "site_map_link_address_only"
