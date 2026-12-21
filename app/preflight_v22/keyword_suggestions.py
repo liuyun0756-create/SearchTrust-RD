@@ -9,21 +9,62 @@ from app.preflight_v22.candidates import _phones_match
 
 class _Headings(HTMLParser):
     def __init__(self):
-        super().__init__(); self.tag=None; self.parts=[]; self.values=[]; self.links=[]
+        super().__init__(); self.tag=None; self.parts=[]; self.values=[]; self.links=[]; self.navigation=[]; self.nav_depth=0
     def handle_starttag(self,tag,attrs):
+        if tag in {"nav", "header"}:
+            self.nav_depth += 1
         if tag == 'a' and (href := dict(attrs).get("href")):
             self.links.append(href)
+            if self.nav_depth:
+                self.navigation.append(href)
         if tag in {'title','h1'}: self.tag=tag; self.parts=[]
     def handle_data(self,text):
         if self.tag: self.parts.append(text)
     def handle_endtag(self,tag):
+        if tag in {"nav", "header"}:
+            self.nav_depth = max(0, self.nav_depth - 1)
         if self.tag==tag:
             self.values.append((tag,' '.join(' '.join(self.parts).split()))); self.tag=None
 
 
+def _navigation_lines(links, site_url):
+    """Other lines within a trade site, not evidence for changing its industry."""
+    root = normalize_domain(str(site_url))
+    seen = set()
+    for href in links[:500]:
+        try:
+            url = urlsplit(urljoin(str(site_url), href))
+            if (url.scheme not in ("http", "https") or url.username or url.query
+                    or not url.hostname or normalize_domain(url.geturl()) != root):
+                continue
+        except ValueError:
+            continue
+        path = url.path.strip("/").casefold().removeprefix("services/")
+        # Use short trade roots, not article slugs or contact/careers links.
+        if re.search(r"(?:^|[/_-])(?:careers?|jobs?|employment|blog|news)(?:[/_-]|$)", path):
+            continue
+        term = None
+        if re.fullmatch(r"[a-z]+(?:-[a-z]+){0,3}-services", path):
+            term = path.replace("-", " ")
+        elif path in {"electrical", "electrician", "ventilation", "roofing", "insulation",
+                      "solar", "restoration", "refrigeration", "landscaping", "sewer", "trenchless"}:
+            term = path + " services"
+        elif re.fullmatch(r"commercial/(commercial-)?(hvac|plumbing|electrical)(-services)?", path):
+            term = "commercial " + path.split("/")[-1].removeprefix("commercial-").removesuffix("-services")
+        if not term or term in {"plumbing services", "heating services", "air conditioning services",
+                                 "hvac services", "our services", "all services", "other services"}:
+            continue
+        group = "commercial" if term.startswith("commercial ") else term
+        if group not in seen:
+            seen.add(group)
+            yield term
+
+
 def saved_keyword_suggestions(html,signals,gbp,site_url):
     parser=_Headings(); parser.feed(html or '')
-    items=[]; seen=set()
+    items = [dict(text=term, source="site_service_link", ref=f"site:line:{i}", profile_url=None)
+             for i, term in enumerate(_navigation_lines(parser.navigation, site_url), 1)]
+    seen = set()
     for profile in gbp.candidates:
         if (normalize_domain(profile.website_url)==normalize_domain(site_url)
                 or any(_phones_match(p.value,profile.phone) for p in signals.phones)):
@@ -42,9 +83,11 @@ def saved_keyword_suggestions(html,signals,gbp,site_url):
     for link in parser.links[:500]:
         try:
             url=urlsplit(urljoin(str(site_url),link))
-            if url.scheme not in ("http","https") or url.hostname != urlsplit(str(site_url)).hostname:
+            if url.scheme not in ("http","https") or not url.hostname or normalize_domain(url.geturl()) != normalize_domain(str(site_url)):
                 continue
         except ValueError:
+            continue
+        if re.search(r"/(?:careers?|jobs?|employment|blog|news)(?:/|$)", url.path, re.I):
             continue
         phrase=re.sub("[^a-z]+"," ",url.path.casefold()).strip()
         for line in CATALOG["plumbing_hvac"]["lines"]:

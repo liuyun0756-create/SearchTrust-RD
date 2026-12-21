@@ -23,7 +23,8 @@ class PreflightCache:
     # Address-only Maps results no longer become business candidates.
     # Identity and primary phone evidence are now separate.
     # Eligibility is signed over the complete preflight result, never reconstructed from a cached shortlist.
-    CACHE_VERSION = "v8"
+    # Re-evaluate zero-prefix site Maps links and navigation service lines.
+    CACHE_VERSION = "v9"
 
     def __init__(self, redis: Any | None, *, prefix: str, ttl_seconds: int) -> None:
         self.redis = redis

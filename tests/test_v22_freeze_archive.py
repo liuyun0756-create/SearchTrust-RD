@@ -445,3 +445,56 @@ async def test_interrupted_upload_reuses_existing_bytes_without_second_post(lost
         with pytest.raises(TransientJobError):
             await store.put(key, b"wrong")
         assert posts == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("mode", ["acquisition", "first_service"])
+async def test_inventory_link_transport_and_legacy_round_trip(mode):
+    from app.jobs_v22.freeze_archive import LINK_COUNT
+
+    target = "https://example.org/broken"
+    nav = "https://example.org/plumbing-repair"
+    original = {"pages": [
+        {"page_type": "home", "internal_links": [nav, target, "https://example.org/careers/plumbing", "https://example.org/privacy"]},
+        {"page_type": "service_detail", "internal_links": [nav, target]},
+        {"page_type": "other", "status_code": 404, "url": target, "internal_links": [nav]},
+    ], "selected_pages": [{"html": "x" * 5000}]}
+    body = example()
+    manifest = body["p_manifest"]
+    manifest["mode"] = mode
+    src = hydrate(body)["evidence_input"]["sources"][0]
+    src["payload"] = original
+    ref = manifest["snapshots"][0]
+    raw = canonical_json_bytes(original)
+    ref["payload_checksum"] = src["binding"]["payload_checksum"] = digest(raw)
+    request = {"evidence_input": {"sources": [src]}}
+    if mode == "first_service":
+        request = {"public_input": request, "first_party_input": {"private": "unchanged"}}
+    manifest["generation_input_checksum"] = verified_request_digest(request)
+    storage = SimpleNamespace(read=AsyncMock(return_value=raw))
+    for compact in (True, False):
+        hydrated = deepcopy(request)
+        public = hydrated if mode == "acquisition" else hydrated["public_input"]
+        small = project(original, compact_links=compact)
+        public["evidence_input"]["sources"][0]["payload"] = small
+        if compact:
+            home, service, other = small["pages"]
+            assert home["internal_links"] == [nav, target] and home[LINK_COUNT] == 4
+            assert service["internal_links"] == [target] and service[LINK_COUNT] == 2
+            assert not other["internal_links"] and other[LINK_COUNT] == 1
+        else:
+            assert small["pages"] == original["pages"]
+        restored = await restore(hydrated, manifest, storage)
+        assert verified_canonical_json_bytes(restored) == verified_canonical_json_bytes(request)
+        small["pages"][1][LINK_COUNT] = 0
+        with pytest.raises(TransientJobError):
+            await restore(hydrated, manifest, storage)
+
+
+def test_link_only_inventory_is_archived_and_reserved_marker_rejected():
+    from app.jobs_v22.freeze_archive import LINK_COUNT
+
+    data = {"pages": [{"internal_links": ["https://example.org/help"]}]}
+    assert archived(project(data))
+    with pytest.raises(ValueError):
+        project({LINK_COUNT: 1})

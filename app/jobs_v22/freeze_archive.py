@@ -14,6 +14,7 @@ import re
 import zlib
 from copy import deepcopy
 from uuid import UUID
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -24,6 +25,7 @@ BUCKET = "searchtrust-freeze-v1"
 MAX_BYTES = 20_000_000
 MAX_COMPRESSED = MAX_BYTES + 65536
 MARKER = "$st_html_v1"
+LINK_COUNT = "$st_links_v1"
 KINDS = frozenset({"site", "competitor", "rendered"})
 
 
@@ -37,23 +39,83 @@ def digest(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def project(value):
-    """Keep SQL-visible evidence and the original byte length for eligibility."""
-    if isinstance(value, list):
-        return [project(item) for item in value]
-    if not isinstance(value, dict):
-        return value
-    result = {}
-    for k, v in value.items():
-        if k == "html" and isinstance(v, dict) and MARKER in v:
-            raise ValueError("Reserved archive marker")
-        if k == "html" and isinstance(v, str):
-            data = v.encode()
-            if len(data) >= 4096:
-                result[k] = {MARKER: digest(data), "bytes": len(data)}
+def _issue_targets(pages):
+    # page_issues uses inbound references to failing/noindex pages only.
+    return {
+        url for page in pages if isinstance(page, dict)
+        and ((page.get("status_code") or 0) >= 400 or any(
+            "noindex" in str(tag).lower() for tag in page.get("meta_robots", [])
+        ))
+        for url in (page.get("url"), page.get("final_url")) if url
+    }
+
+
+def _service_link_v1(value):
+    # The compact snapshot is a versioned wire format; keep this predicate stable.
+    if not isinstance(value, str):
+        return False
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return False
+    return (not url.query and not url.fragment and not re.search(
+        r"(?:^|[/_-])(?:careers?|jobs?|employment|blog|news)(?:[/_-]|$)", url.path, re.I
+    ) and bool(re.search(
+        r"(?:^|[/_-])(?:plumb(?:er|ing)|repip(?:e|es|ing)|heat(?:er|ing)|ac|air|hvac|furnace|cooling|"
+        r"repair|services?|electrical|electrician|drain|sewer|trenchless|ventilation|installation)(?:[/_-]|$)",
+        url.path, re.I,
+    )))
+
+
+def project(value, *, compact_links=True):
+    """Archive the complete source; retain only evidence needed before restore."""
+    def visit(item, targets=None):
+        if isinstance(item, list):
+            return [visit(child, targets) for child in item]
+        if not isinstance(item, dict):
+            return item
+        if LINK_COUNT in item:
+            raise ValueError("Reserved link marker")
+        result = {}
+        for k, v in item.items():
+            if k == "html" and isinstance(v, dict) and MARKER in v:
+                raise ValueError("Reserved archive marker")
+            if k == "html" and isinstance(v, str):
+                data = v.encode()
+                if len(data) >= 4096:
+                    result[k] = {MARKER: digest(data), "bytes": len(data)}
+                    continue
+            if compact_links and k == "pages" and isinstance(v, list):
+                result[k] = visit(v, _issue_targets(v))
                 continue
-        result[k] = project(v)
-    return result
+            if k == "internal_links" and targets is not None and isinstance(v, list) and v:
+                # Homepage links support navigation-based service recommendations.
+                # All other edges are restored from the signed original before replay.
+                home = item.get("page_type") == "home"
+                kept = [url for url in v if url in targets or (home and _service_link_v1(url))]
+                if len(kept) < len(v):
+                    result[LINK_COUNT] = len(v)
+                result[k] = kept
+                continue
+            result[k] = visit(v)
+        return result
+
+    return visit(value)
+
+
+def _has_link_counts(value):
+    if isinstance(value, list):
+        children = value
+    elif isinstance(value, dict):
+        if LINK_COUNT in value and type(value[LINK_COUNT]) is not int:
+            raise ValueError("Invalid archive count")
+        children = value.values()
+    else:
+        return False
+    found = isinstance(value, dict) and LINK_COUNT in value
+    for child in children:  # Validate every marker, including those after the first.
+        found |= _has_link_counts(child)
+    return found
 
 
 def archived(value):
@@ -61,7 +123,7 @@ def archived(value):
         return any(archived(v) for v in value)
     if isinstance(value, dict):
         html = value.get("html")
-        return (isinstance(html, dict) and MARKER in html) or any(archived(v) for v in value.values())
+        return LINK_COUNT in value or (isinstance(html, dict) and MARKER in html) or any(archived(v) for v in value.values())
     return False
 
 
@@ -284,7 +346,10 @@ async def restore(request, manifest, storage):
             if available < 0 or digest(raw) != ref["payload_checksum"]:
                 raise unavailable()
             original = json.loads(raw)
-            if project(original) != source["payload"]:
+            # Old receipts only projected HTML. Preserve JSONB number semantics
+            # (1.0 == 1), but reject booleans masquerading as link counts.
+            saved = source["payload"]
+            if project(original, compact_links=_has_link_counts(saved)) != saved:
                 raise unavailable()
             source["payload"] = original
         if not seen or verified_request_digest(result) != manifest["generation_input_checksum"]:
