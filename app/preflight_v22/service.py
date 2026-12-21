@@ -21,7 +21,7 @@ from app.preflight_v22.candidates import CandidateSet, build_candidates
 from app.preflight_v22.extractors import SiteSignals, extract_site_signals
 from app.preflight_v22.fetcher import BoundedHomepageFetcher, HomepageFetchError, HomepageSnapshot
 from app.preflight_v22.gbp import GbpLookupResult, GoogleMapsUrlExpander, LimitedGbpLookup
-from app.report_common.google_business import data_cid
+from app.report_common.google_business import data_cid, extract_data_id
 from app.security_v22.logging import digest_suffix
 from app.security_v22.urls import UrlUnreachableError, normalize_site_url, validate_gbp_url
 from app.core.config import settings
@@ -134,6 +134,14 @@ class PreflightService:
             provider_id = gbp_result.candidates[0].provider_data_id
             if provider_id and data_cid(provider_id) == resolved["cid"]:
                 resolved["data_id"] = provider_id
+                # Site embeds may carry 0x0:<CID>, not a complete Maps data ID.
+                # Require both independent CID values and a full provider ID.
+                # Never ignore a nonzero prefix or a user-specified key.
+                if (not user_gbp_url and expected["data_id"].startswith("0x0:")
+                        and expected.get("cid") == data_cid(expected["data_id"]) == resolved["cid"]
+                        and extract_data_id(provider_id) == provider_id
+                        and int(provider_id.split(":")[0], 16) > 0):
+                    expected = {k: v for k, v in expected.items() if k != "data_id"}
         automatic = bool(gbp_result.single_raw_result and unique and unique.confidence == "high"
             and not unique.requires_confirmation and "cid" in resolved
             and (not selected_gbp_url or gbp_result.lookup_reason == "site_map_link_address_only" and not user_gbp_url

@@ -377,3 +377,65 @@ async def test_rod_maps_link_requires_independent_unique_branch(monkeypatch, sce
         assert proof["auto_market"]["city"] == "Fresno"
     else:
         assert "auto_policy" not in proof
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("scenario", ["site", "user", "missing", "conflict", "multiple", "domain", "pagination"])
+async def test_zero_prefix_site_embed_requires_independent_provider_evidence(monkeypatch, scenario):
+    import base64
+
+    monkeypatch.setattr(settings, "V22_INTERNAL_API_TOKEN", SecretStr("local-test-key"))
+    site = "https://allbritten.com/"
+    link = ("https://www.google.com/maps/place/Allbritten/@36.7747211,-119.6980843,15z/"
+            "data=!4m5!3m4!1s0x0:0xcc2ea5d2ba182373!8m2!3d36.7747211!4d-119.6980843")
+    html = f'<title>Allbritten</title><a href="{link}">Our location</a>'
+    cid = "14712879357149848435"
+
+    async def provider(params):
+        assert params["type"] == "place" and params["data_cid"] == cid
+        record = {"title": "Allbritten Heating, Air Conditioning, Plumbing, and Electrical",
+                  "data_id": "0x80945e80b1826101:0xcc2ea5d2ba182373", "data_cid": cid,
+                  "website": "https://www.allbritten.com/", "type": "HVAC contractor",
+                  "address": "2842 N Business Park Ave, Fresno, CA 93727"}
+        if scenario == "missing":
+            del record["data_id"]
+        if scenario == "conflict":
+            record.update(data_id="0x123:0x3", data_cid="3")
+        if scenario == "multiple":
+            return {"local_results": [record, dict(record, website="https://example.org/", data_cid="3", data_id="0x1:0x3")]}
+        if scenario == "domain":
+            record["website"] = "https://other.example.com/"
+        if scenario == "pagination":
+            return {"place_results": record, "serpapi_pagination": {"next": "more"}}
+        return {"place_results": record}
+
+    response = await PreflightService(
+        fetcher=FakeFetcher(HomepageSnapshot(site, site, 200, html)),
+        gbp_lookup=LimitedGbpLookup(provider=provider, configured=True),
+        cache=MemoryCache(), serpapi_configured=True, pagespeed_configured=False,
+    ).run(PreflightRequest(site_url=site, gbp_url=link if scenario == "user" else None))
+    policies = [json.loads(base64.urlsafe_b64decode(b.evidence_token.split(".")[0]+"==")).get("auto_policy")
+                for b in response.branch_options or []]
+    if scenario == "site":
+        assert policies == ["unique_cid_domain_v1"]
+        assert response.branch_options[0].ref == cid
+    else:
+        assert not any(policies)
+
+
+def test_navigation_lines_use_only_on_site_business_navigation():
+    from types import SimpleNamespace
+    from app.preflight_v22.keyword_suggestions import saved_keyword_suggestions
+
+    html = """<nav><a href="/electrical-services/">Electrical</a>
+        <a href="https://www.example.com/ventilation-services/">Ventilation</a>
+        <a href="/commercial/commercial-hvac-services/">Commercial</a>
+        <a href="/electrical-services/">Electrical</a>
+        <a href="https://external.test/roofing/">Roofing</a>
+        <a href="/careers/plumbing/">Hiring</a></nav>
+        <a href="/solar-services/">Blog post</a>"""
+    result = saved_keyword_suggestions(html, SimpleNamespace(services=[]), SimpleNamespace(candidates=[]),
+                                       "https://example.com/")
+    assert [v["text"] for v in result['items'] if v['ref'].startswith('site:line:')] == [
+        "electrical services", "ventilation services", "commercial hvac"]
+    assert all("plumbing" not in v["text"] for v in result["items"])
