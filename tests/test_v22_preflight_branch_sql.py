@@ -97,6 +97,20 @@ async def test_first_prospect_uses_immutable_preflight_pin_through_store(monkeyp
         proof = frozen.manifest.identity_inheritance
         assert proof.source_identity_version_id == UUID(receipt["id"])
         assert (proof.branch, proof.operating_model, proof.visits) == ("retained", "needs_confirmation", "not_previously_confirmed")
+        # A thirty-minute crawl must not invalidate a reservation made within the TTL.
+        if (workspace / "supabase/migrations/20261222100000_branch_reservation_window.sql").exists():
+            state = bridge.command(dict(op="inspect"))
+            late = {**state["manifests"][0]["payload"], "evaluated_at": (now+timedelta(minutes=30)).isoformat()}
+            import json
+            validate = """select public.validate_v22_preflight_branch_pin(
+                public.get_v22_acquisition_preflight_branch_pin($1,$2,$3),$4::jsonb,$5::jsonb)"""
+            def verify_bound(payload):
+                return bridge.command(dict(op="query", sql=validate, parameters=[
+                    str(owner), str(case), str(job), json.dumps(payload), frozen.request.model_dump_json()]))
+            assert len(verify_bound(late)) == 1
+            with pytest.raises(SqlError, match="CAPABILITY_PREPARATION_CONFLICT"):
+                verify_bound({**late, "job_id":str(uuid4())})
+            assert bridge.command(dict(op="inspect"))["ledger"] == state["ledger"]
         for source in frozen.request.evidence_input.sources:
             assert request_digest(source.payload) == source.binding.payload_checksum
         report = await CheckpointedCapabilityPublicStage().build(job_id=job, manifest=frozen.manifest, request=frozen.request,

@@ -187,7 +187,8 @@ async def test_customer_review_provider_attempts_are_bounded_and_checkpointed(ca
 
 
 @pytest.mark.anyio
-async def test_automatic_pin_to_observed_customer_metrics(monkeypatch):
+@pytest.mark.parametrize("collection_minutes", [0, 30])
+async def test_automatic_pin_to_observed_customer_metrics(monkeypatch, collection_minutes):
     import base64
     import json
     from findings_helpers import seal
@@ -209,17 +210,26 @@ async def test_automatic_pin_to_observed_customer_metrics(monkeypatch):
     base,q=prepare_reasons_input(*prepare_comparison_input(*reseal(base,q)))
     candidate=SimpleNamespace(website_url=site, public_gbp_url=str(identity.public_gbp_url), market=SimpleNamespace(country_code="US", display_name="Austin"),
         address=None, phone=source.payload.record.fields.phone.value, business_name="Demo")
+    reserved = NOW - timedelta(minutes=collection_minutes)
     option,=branch_options(preflight_id=UUID(int=5),snapshot=SimpleNamespace(normalized_site_url=site,html="<html></html>"),
-        signals=SimpleNamespace(phones=[]),candidates=[candidate],key="fixture",ttl_seconds=900,now=NOW,automatic=True)
+        signals=SimpleNamespace(phones=[]),candidates=[candidate],key="fixture",ttl_seconds=900,now=reserved,automatic=True)
     evidence=json.loads(base64.urlsafe_b64decode(option.evidence_token.split(".")[0]+"=="))
     assert evidence["auto_policy"]=="unique_cid_domain_v1"
     evidence["preflight_id"]=UUID(evidence["preflight_id"])
     evidence["receipt_source"]="automatic"
     data=dict(id=CONFIRMATION,revision=1,confirmation_checksum="sha256:"+"a"*64,confirmed_by=base.user_id,
-        confirmed_at=base.evaluated_at,reason="automatic",operating_mode=None,customers_can_visit=False,evidence=evidence)
+        confirmed_at=reserved.isoformat().replace("+00:00","Z"),reason="automatic",operating_mode=None,customers_can_visit=False,evidence=evidence)
     with pytest.raises(ValueError):
         PinnedPreflightBranch(**{**data,"operating_mode":"service_area"})
-    m,q=inherit_preflight_branch(base,q,PinnedPreflightBranch(**data))
+    pin = PinnedPreflightBranch(**data)
+    if collection_minutes:
+        assert datetime.fromisoformat(evidence["expires_at"]) < NOW
+        assert inherit_preflight_branch(base,q,pin)[0].identity_inheritance.branch == "needs_confirmation"
+        for field, value in [("gbp_website_url","https://elsewhere.test/"), ("branch_ref","54321")]:
+            stale = pin.model_copy(update={"evidence":pin.evidence.model_copy(update={field:value})})
+            changed, _ = inherit_preflight_branch(base,q,stale,reservation_bound=True)
+            assert changed.identity_inheritance.branch == "needs_confirmation"
+    m,q=inherit_preflight_branch(base,q,pin,reservation_bound=bool(collection_minutes))
     assert m.identity_inheritance.branch=="retained" and m.identity_inheritance.operating_model!="retained"
     calls=[]
     class Provider:

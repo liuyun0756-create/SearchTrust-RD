@@ -72,11 +72,17 @@ def bounded_limits(values):
     packed = []
     for value in values:
         for line in value.split("\n"):
+            if not line.strip():
+                continue
+            if len(line) > 2000:
+                line = line[:1950] + f"… ({len(line)-1950} characters omitted)"
             if packed and len(packed[-1]) + 1 + len(line) <= 2000:
                 packed[-1] += "\n" + line
             else:
                 packed.append(line)
-    # The report validator remains authoritative if even this cannot fit.
+    if len(packed) > 40:
+        omitted = sum(block.count("\n") + 1 for block in packed[39:])
+        return packed[:39] + [f"{omitted} additional limitation lines omitted."]
     return packed
 
 

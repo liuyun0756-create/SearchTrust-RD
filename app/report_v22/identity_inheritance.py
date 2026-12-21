@@ -162,7 +162,7 @@ def _bind_inheritance(manifest, request, pin_id, pin_checksum, revision, confirm
     return type(manifest).model_validate_json(canonical_json_bytes(raw)), request
 
 
-def inherit_preflight_branch(manifest, request, pin: PinnedPreflightBranch):
+def inherit_preflight_branch(manifest, request, pin: PinnedPreflightBranch, *, reservation_bound: bool = False):
     if not isinstance(request.business_identity, BusinessIdentityV2):
         manifest, request, _, _ = prepare_identity_input(manifest, request)
     current = request.business_identity
@@ -179,7 +179,8 @@ def inherit_preflight_branch(manifest, request, pin: PinnedPreflightBranch):
     new_host = host(match.record.website_url) if match and match.record.website_url else None
     evaluated = datetime.fromisoformat(manifest.evaluated_at)
     branch_ok = bool(
-        datetime.fromisoformat(saved.observed_at) <= evaluated < datetime.fromisoformat(saved.expires_at)
+        datetime.fromisoformat(saved.observed_at) <= evaluated
+        and (reservation_bound or evaluated < datetime.fromisoformat(saved.expires_at))
         and saved.branch_ref in shared and current.selected_branch_ref in shared | {None} and same_keys
         and saved.domain == current.normalized_domain and (not saved.country_code or saved.country_code == current_country)
         and match and match.current and (match.domain_match is True or match.phone_match is True)

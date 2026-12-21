@@ -205,8 +205,11 @@ class CapabilityAcquisitionPreparer:
         pin = await self.repository.acquisition_identity_pin(user_id=user_id, case_id=receipt.case_id, job_id=job_id)
         if pin is not None:
             from app.report_v22.identity_inheritance import PinnedPreflightBranch, inherit_identity, inherit_preflight_branch
-            inherit = inherit_preflight_branch if isinstance(pin, PinnedPreflightBranch) else inherit_identity
-            manifest, value = inherit(manifest, value, pin)
+            if isinstance(pin, PinnedPreflightBranch):
+                # Only the job -> charge -> immutable reservation lookup confers this trust.
+                manifest, value = inherit_preflight_branch(manifest, value, pin, reservation_bound=True)
+            else:
+                manifest, value = inherit_identity(manifest, value, pin)
         if self.customer_reviews_stage is not None:
             from app.jobs_v22.customer_gbp_review_binding import bind_customer_review_sample, eligible_profile
             from app.report_v22.capability import instant
@@ -214,8 +217,6 @@ class CapabilityAcquisitionPreparer:
             profile = eligible_profile(manifest, value)
             if profile is not None:
                 deadline = min(receipt.deadline_at, *(instant(source.expires_at) for source in manifest.snapshots))
-                if getattr(pin, "evidence", None):
-                    deadline = min(deadline, instant(pin.evidence.expires_at))
                 sample = await self.customer_reviews_stage.collect(job_id=job_id, snapshot=profile.payload,
                     branch_ref=value.business_identity.selected_branch_ref, checkpoints=checkpoints,
                     cost_ledger=cost_ledger, deadline_at=deadline)

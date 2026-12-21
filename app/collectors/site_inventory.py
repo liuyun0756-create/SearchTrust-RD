@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Protocol, cast
+from urllib.parse import urlsplit
 
 from app.collectors.site_inventory_discovery import (
     RobotsPolicy,
@@ -48,6 +49,16 @@ FEWER_PAGES_THAN_TARGET = "The website exposed fewer pages than the sampling tar
 
 class FirecrawlMapper(Protocol):
     async def map(self, root_url: str, *, limit: int) -> FirecrawlMapResult: ...
+
+
+_POLITENESS_BUDGET_SECONDS = 240
+
+
+def _navigation_priority(link: str) -> tuple[bool, int]:
+    path = urlsplit(link).path
+    # Breadth before depth, deprioritize non-service menu items.
+    secondary = {"blog", "news", "career", "careers", "jobs", "coupons", "memberships", "financing"}
+    return bool(secondary.intersection(path.casefold().split("/"))), path.count("/")
 
 
 class SiteInventoryCollectionError(RuntimeError):
@@ -188,6 +199,13 @@ class SiteInventoryCollector:
             max_bytes=min(self.sitemap_max_bytes, 1_000_000),
         )
         limitations = list(robots.limitations)
+        # Two host slots per candidate (initial request + redirect or deep read).
+        # Bound planned politeness waits, not the number of *failed* requests.
+        configured_limit = discovery_limit
+        if robots.crawl_delay:
+            discovery_limit = min(discovery_limit, 1 + int(_POLITENESS_BUDGET_SECONDS / (2 * robots.crawl_delay)))
+            if discovery_limit < configured_limit:
+                limitations.append("Robots crawl delay limited the site sample; unchecked pages are not failures.")
 
         candidates: dict[str, _Candidate] = {}
         queue: deque[str] = deque()
@@ -275,6 +293,13 @@ class SiteInventoryCollector:
         add_candidate(scope.root_url, "seed", 0, prefetched=root_response)
         for url in self.contact_urls:
             add_candidate(url, "internal_link", 1)
+
+        if discovery_limit < configured_limit:
+            # Don't let sitemap order exhaust a slow host's slots before its primary navigation.
+            home = extract_html_structure(root_response.decode(), page_url=root_response.final_url, scope=scope)
+            if "nofollow" not in home.meta_robots:
+                for url in sorted(home.internal_links, key=_navigation_priority):
+                    add_candidate(url, "internal_link", 1)
 
         declared_sitemaps = list(robots.sitemaps)
         if declared_sitemaps and len(candidates) < discovery_limit:
@@ -416,7 +441,7 @@ class SiteInventoryCollector:
             canonical_host=scope.canonical_host,
             started_at=started_at,
             completed_at=self.clock(),
-            discovery_limit=discovery_limit,
+            discovery_limit=configured_limit,
             deep_analysis_limit=deep_analysis_limit,
             discovered_url_count=len(pages),
             structurally_checked_count=len(checked_pages),
@@ -450,7 +475,7 @@ class SiteInventoryCollector:
     ) -> None:
         while queue:
             batch: list[_Candidate] = []
-            while queue and len(batch) < (1 if self.contact_coverage and self.contact_urls else self.batch_size):
+            while queue and len(batch) < (1 if robots.crawl_delay or (self.contact_coverage and self.contact_urls) else self.batch_size):
                 url = queue.popleft()
                 candidate = candidates.pop(url, None)
                 if candidate is not None:

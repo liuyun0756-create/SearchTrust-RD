@@ -200,8 +200,10 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
                   else build_public_findings(request, text_patterns=True, reviewed_evidence=reviewed)
                   if manifest.content_ruleset == RULESET or (labelled and manifest.mode == "acquisition")
                   else build_public_findings(request, reviewed_evidence=reviewed))
+        overflow_notes = []
         skeletons = select_public_action_skeletons(PublicActionPlanInput(
             findings_result=result, planning_date=instant(manifest.evidence_as_of or manifest.evaluated_at).date()),
+            overflow_notes=overflow_notes if manifest.ruleset_version == INDUSTRY_RULESET else None,
             candidate_only=resource_limits, all_candidates=labelled or manifest.content_ruleset in {RENDERED_RULESET, RULESET, TITLE_RULESET, REVIEWED_RULESET, BUSINESS_RULESET, PRIORITY_RULESET, "v22_capability_service_v2", "v22_capability_service_v3", "v22_capability_service_v4"})
         refs = {s.snapshot_id: s for s in manifest.snapshots}
         original = {e.evidence_id: e for e in result.evidence_result.evidence_index}
@@ -275,7 +277,7 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
         summary = (f"{lead['observed_fact']} {lead['judgment']}" if actions else
             NEUTRAL_ZERO_ACTION_SUMMARY if positions else
             f"No action is proposed from the available public evidence for {manifest.business.site_url}. {findings[0]['observed_fact']}")
-        limits = [_BOUNDARY]
+        limits = [_BOUNDARY, *overflow_notes]
         if manifest.ruleset_version == INDUSTRY_RULESET:
             from app.report_v22.phone_review import phone_review_note
             note = phone_review_note(request, contact_checks or [], result._phone_links)
@@ -317,6 +319,9 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
             extend_report(raw, manifest, request, result)
         if contact_checks is not None:
             raw["contact_checks"] = contact_checks
+        if manifest.ruleset_version == INDUSTRY_RULESET:
+            from app.report_v22.public_report_budget import bound_public_graph
+            bound_public_graph(raw)
         if labelled:
             annotate_findings(raw)
         if manifest.content_ruleset in {KEYWORD_RULESET, GBP_COMPARISON_RULESET, LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
