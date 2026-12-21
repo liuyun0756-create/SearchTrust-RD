@@ -532,7 +532,8 @@ def build_public_action_plan(
     return plan
 
 
-def select_public_action_skeletons(value: PublicActionPlanInput | dict[str, Any], *, all_candidates: bool = False, candidate_only: bool = False) -> list[ActionSkeleton]:
+def select_public_action_skeletons(value: PublicActionPlanInput | dict[str, Any], *, all_candidates: bool = False, candidate_only: bool = False,
+                                   overflow_notes: list[str] | None = None) -> list[ActionSkeleton]:
     """2.2.2 selection: reuse proven grouping/priority without padding to three.
 
     The legacy builder deliberately remains exactly-three for 2.2.1 consumers.
@@ -541,6 +542,14 @@ def select_public_action_skeletons(value: PublicActionPlanInput | dict[str, Any]
     request = _validated_input(value)
     result = canonical_public_findings(request.findings_result)
     findings, evaluations, sources = _validated_references(result, max_findings=request.limits.max_findings)
+    # Validate *all* source references first. Only the paid report projection
+    # can shed lower-priority action inputs; the planning API stays strict.
+    if overflow_notes is not None and len(findings) > request.limits.max_findings_per_action:
+        cap = request.limits.max_findings_per_action
+        eligible = [f for f in findings.values() if f.rule_id != OBSERVED]
+        if len(eligible) > cap:
+            findings = {f.finding_id: f for f in sorted(eligible, key=_finding_rank)[:cap]}
+            overflow_notes.append(f"{len(eligible)-cap} lower priority action inputs omitted.")
     candidates = _build_candidates(result, findings, evaluations, sources,
         max_candidates=request.limits.max_candidates,
         max_findings_per_action=request.limits.max_findings_per_action,

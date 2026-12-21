@@ -14,27 +14,29 @@ from test_a3_identity_inheritance import saved_confirmation
 from test_p0_08_gold import deny_network
 
 
-@pytest.mark.parametrize("change", ("none", "expired", "phone", "mode", "visit", "branch_only"))
+@pytest.mark.parametrize("change", ("none", "expired", "phone", "mode", "visit", "branch_only", "30min", "changed_domain", "changed_key"))
 def test_preflight_pin_rechecks_confirmation_groups(change, monkeypatch):
     deny_network(monkeypatch)
     manifest, request, prior = saved_confirmation()
     identity = request.business_identity
     now = datetime.fromisoformat(manifest.evaluated_at)
+    delayed = change in {"30min", "changed_domain", "changed_key"}
+    reserved = now - timedelta(minutes=30) if delayed else now
     fields = next(s.payload.record.fields for s in request.evidence_input.sources if s.kind == "public_gbp")
     pin = PinnedPreflightBranch(id=UUID(int=191), revision=1, confirmation_checksum="sha256:" + "1" * 64,
-        confirmed_at=manifest.evaluated_at, confirmed_by=manifest.user_id, reason="Confirmed this saved branch",
+        confirmed_at=reserved.isoformat().replace("+00:00", "Z"), confirmed_by=manifest.user_id, reason="Confirmed this saved branch",
         operating_mode=None if change == "branch_only" else "hybrid", customers_can_visit=change != "branch_only",
-        evidence=dict(preflight_id=UUID(int=190), observed_at=(now - timedelta(minutes=5)).isoformat(),
-            expires_at=(now + timedelta(minutes=-1 if change == "expired" else 5)).isoformat(),
+        evidence=dict(preflight_id=UUID(int=190), observed_at=(reserved - timedelta(seconds=5)).isoformat(),
+            expires_at=(reserved + timedelta(seconds=-1 if change == "expired" else 895)).isoformat(),
             branch_ref=identity.selected_branch_ref, public_gbp_url=str(identity.public_gbp_url),
-            domain=identity.normalized_domain, country_code=identity.country_code, entity_keys=prior["entity_keys"],
+            domain="elsewhere.test" if change == "changed_domain" else identity.normalized_domain, country_code=identity.country_code, entity_keys={**prior["entity_keys"], "cid":"9999999"} if change == "changed_key" else prior["entity_keys"],
             gbp_website_url=prior["gbp_website_url"], gbp_phone="+18005550199" if change == "phone" else prior["gbp_phone"],
             gbp_address="900 Other Road, Austin, TX" if change == "visit" else fields.address.value,
             phone_matched=True, mode_evidence_complete=True,
             mode_material=[["onsite", "Changed operating evidence"]] if change == "mode" else
                 [list(item) for item in sorted(mode_material(identity.operating_model.evidence_refs))]))
     initial = canonical_json_bytes(request)
-    bound, updated = inherit_preflight_branch(manifest, request, pin)
+    bound, updated = inherit_preflight_branch(manifest, request, pin, reservation_bound=delayed)
     report = build_public_capability_report(bound, updated)
     assert report.schema_version == "2.2.16" and bound.identity_inheritance.source_identity_version_id == pin.id
     assert canonical_json_bytes(request) == initial
@@ -42,6 +44,9 @@ def test_preflight_pin_rechecks_confirmation_groups(change, monkeypatch):
     proof = bound.identity_inheritance
     assert (proof.branch, proof.operating_model, proof.visits) == {
         "none": ("retained", "retained", "retained"),
+        "30min": ("retained",) * 3,
+        "changed_domain": ("needs_confirmation",) * 3,
+        "changed_key": ("needs_confirmation",) * 3,
         "expired": ("needs_confirmation",) * 3,
         "phone": ("needs_confirmation",) * 3,
         "mode": ("retained", "needs_confirmation", "retained"),

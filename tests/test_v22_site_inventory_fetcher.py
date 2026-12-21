@@ -196,3 +196,26 @@ async def test_fetcher_enforces_concurrency_limit() -> None:
     )
 
     assert maximum == 1
+
+
+@pytest.mark.anyio
+async def test_crawl_delay_not_debited_as_network_time_and_redirects_still_paced():
+    # Scale the wait down; it still exceeds the total network budget.
+    calls = []
+    async def handler(request):
+        calls.append(request.url.path)
+        if request.url.path == "/slow":
+            await asyncio.Event().wait()
+        if not request.url.path.endswith("/"):
+            return httpx.Response(301, headers={"location": request.url.path + "/"})
+        return httpx.Response(200, headers={"content-type": "text/html"}, content="ok")
+
+    fetcher, _ = build_fetcher(handler)
+    fetcher.total_timeout = .1
+    fetcher.apply_crawl_delay(.12)
+    scope = SiteScope.from_root("https://example.com/")
+    page = await fetcher.fetch("https://example.com/hvac", scope=scope, max_bytes=100)
+    assert page.status_code == 200 and calls == ["/hvac", "/hvac/"]
+    with pytest.raises(SiteFetchError) as caught:
+        await fetcher.fetch("https://example.com/slow", scope=scope, max_bytes=100)
+    assert caught.value.code == "page_timeout" and calls[-1] == "/slow"

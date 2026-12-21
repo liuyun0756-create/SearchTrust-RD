@@ -288,3 +288,21 @@ async def test_deep_failure_uses_next_ranked_page_as_replacement() -> None:
     assert result.deep_attempts[1].error_code == "page_timeout"
     assert result.deep_attempts[1].selected_final is False
     assert "deep_page_failures_present" in result.limitations
+
+
+@pytest.mark.anyio
+async def test_slow_robots_prefers_primary_navigation_over_a_large_sitemap():
+    base = "https://example.com/"
+    paths = ["contact", "hvac", "electrical", "plumbing", "blocked"] + [f"blog/{i}" for i in range(166)]
+    home = "<h1>Home</h1>" + "".join(f'<a href="/{p}/">{p}</a>' for p in paths)
+    pages = {base+p: html_response(base+p, "<title>Service</title>") for p in paths}
+    pages[base] = html_response(base, home)
+    pages[base+"robots.txt"] = html_response(base+"robots.txt", "User-agent: *\nCrawl-delay: 10\nDisallow: /blocked")
+    fetcher = FakeFetcher(pages)
+    result = await collector(fetcher).collect(site_url=base, discovery_limit=200, deep_analysis_limit=50)
+    assert fetcher.crawl_delays == [10]
+    assert not any("blocked" in url for url in fetcher.calls)
+    assert {base+"hvac", base+"electrical", base+"plumbing"} <= set(fetcher.calls)
+    assert result.structurally_checked_count == result.discovered_url_count == 13
+    assert all(not page.error_code for page in result.pages)
+    assert any("crawl delay" in line for line in result.limitations)

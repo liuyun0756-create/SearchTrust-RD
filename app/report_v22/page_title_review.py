@@ -84,10 +84,12 @@ def extend_report(raw, manifest, request, result):
                        for url in action["target"].split("\n")}
     evidence = {item["id"]: item for item in raw["evidence"]}
     ref = next(ref for ref in manifest.snapshots if ref.source_kind == "site")
+    omitted = 0
     for key, (page, identifiers) in sorted(candidates.items()):
-        if len(raw["findings"]) >= 50:
-            break
         if key in existing_titles:
+            continue
+        if len(raw["findings"]) >= 50:
+            omitted += 1
             continue
         target = str(page.final_url)
         for identifier in identifiers:
@@ -125,6 +127,9 @@ def extend_report(raw, manifest, request, result):
                 evidence_ids=identifiers)]))
         if sum(f["rule_id"] == RULE for f in raw["findings"]) >= 3:
             break
+    from app.report_v22.customer_report_version import INDUSTRY_RULESET
+    if omitted and manifest.ruleset_version == INDUSTRY_RULESET:
+        raw["limitations"].append(f"{omitted} additional title findings omitted.")
     if any(f["rule_id"] == RULE for f in raw["findings"]):
         raw["findings"] = [f for f in raw["findings"] if f["id"] != "fn-public-assessment"]
         raw["evidence"] = [evidence[key] for key in sorted(evidence)]

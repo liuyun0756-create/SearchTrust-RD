@@ -110,10 +110,12 @@ class BoundedSiteFetcher:
             requests_per_second=requests_per_second
         )
         self._semaphore = asyncio.Semaphore(concurrency)
+        self._crawl_delay = 0.0
 
     def apply_crawl_delay(self, seconds: float | None) -> None:
         if seconds is not None:
             self.rate_limiter.apply_minimum_delay(seconds)
+            self._crawl_delay = max(self._crawl_delay, seconds)
 
     def _default_client(self, target: SafeUrl) -> httpx.AsyncClient:
         timeout = httpx.Timeout(
@@ -140,16 +142,17 @@ class BoundedSiteFetcher:
     ) -> SiteFetchResponse:
         async with self._semaphore:
             try:
-                return await asyncio.wait_for(
-                    self._fetch_redirects(
-                        url,
-                        scope=scope,
-                        max_bytes=max_bytes,
+                def request(deadline: asyncio.Timeout | None):
+                    return self._fetch_redirects(
+                        url, scope=scope, max_bytes=max_bytes,
                         accepted_media_types=accepted_media_types,
-                        allow_prefix=allow_prefix,
-                    ),
-                    timeout=self.total_timeout,
-                )
+                        allow_prefix=allow_prefix, deadline=deadline,
+                    )
+
+                if not self._crawl_delay:
+                    return await asyncio.wait_for(request(None), timeout=self.total_timeout)
+                async with asyncio.timeout(self.total_timeout) as deadline:
+                    return await request(deadline)
             except TimeoutError as exc:
                 raise SiteFetchError("page_timeout", "The page request timed out.") from exc
             except httpx.TimeoutException as exc:
@@ -161,6 +164,7 @@ class BoundedSiteFetcher:
         self,
         initial_url: str,
         *,
+        deadline: asyncio.Timeout | None,
         scope: SiteScope,
         max_bytes: int,
         accepted_media_types: set[str] | None,
@@ -171,7 +175,21 @@ class BoundedSiteFetcher:
             target = await resolve_public_url(current_url, resolver=self.resolver)
             if not scope.contains_host(target.hostname):
                 raise SiteFetchError("unsafe_target", "The request left the allowed site scope.")
-            await self.rate_limiter.wait()
+            if deadline is not None:
+                # A host-mandated wait isn't DNS or network time. Preserve the *remaining*
+                # shared budget across redirects. The enclosing job can still cancel us.
+                loop = asyncio.get_running_loop()
+                end = deadline.when()
+                assert end is not None
+                remaining = end - loop.time()
+                if remaining <= 0:
+                    raise TimeoutError
+                # Do not permit unbounded queue waits for a stalled limiter.
+                deadline.reschedule(loop.time() + min(240, self._crawl_delay + self.total_timeout))
+                await self.rate_limiter.wait()
+                deadline.reschedule(loop.time() + remaining)
+            else:
+                await self.rate_limiter.wait()
             async with self.client_factory(target) as client:
                 async with client.stream(
                     "GET",
