@@ -22,7 +22,7 @@ class ProfileObservation(StrictModel):
 
 
 class CustomerProfile(StrictModel):
-    match_kind: Literal["machine_matched", "human_confirmed", "unresolved"]
+    match_kind: Literal["machine_matched", "human_confirmed", "automatic", "unresolved"]
     rating: ProfileObservation | None = None
     review_count: ProfileObservation | None = None
 
@@ -125,15 +125,23 @@ def source_ref(source, path):
     return f"{source.binding.snapshot_id}:{path}"
 
 
+def profile_match_kind(manifest):
+    if manifest.execution_type == "public_reassessment":
+        return "human_confirmed"
+    if not manifest.identity_inheritance or manifest.identity_inheritance.branch != "retained":
+        return "machine_matched"
+    if manifest.branch_receipt_source == "automatic":
+        return "automatic"
+    # Pre-provenance inputs keep the historical interpretation during frozen replay.
+    return "human_confirmed"
+
+
 def build_profile(manifest, source, serp, keys, *, selected_id=None):
     from app.report_v22.keyword_visibility import _branch_match
 
     if not keys or source is None:
         return CustomerProfile(match_kind="unresolved")
-    match_kind = "human_confirmed" if (
-        manifest.execution_type == "public_reassessment"
-        or manifest.identity_inheritance and manifest.identity_inheritance.branch == "retained"
-    ) else "machine_matched"
+    match_kind = profile_match_kind(manifest)
     values = {}
     for kind in ("rating", "review_count"):
         field = getattr(source.payload.record.fields, kind)

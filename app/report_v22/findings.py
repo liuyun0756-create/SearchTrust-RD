@@ -196,7 +196,7 @@ def _merge_alignment_evidence(inputs, evidence, extra, maximum, *, reviewed_evid
     )
 
 
-def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=False, reviewed_evidence=False, rendered_pages=False, resource_limits=False, sampling_quality=False, opening_hours=False, identity_v2=False, observed_positions=False, ruleset_version=None, industry_report=False) -> PublicFindingsResult:
+def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=False, reviewed_evidence=False, rendered_pages=False, resource_limits=False, sampling_quality=False, opening_hours=False, identity_v2=False, observed_positions=False, ruleset_version=None, industry_report=False, deduplicate_filters=False) -> PublicFindingsResult:
     from app.report_v22.customer_report_version import RULESET as CUSTOMER_REPORT_RULESET
     customer_report = ruleset_version == CUSTOMER_REPORT_RULESET
     alignment_enabled = False
@@ -321,6 +321,8 @@ def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=Fa
             site_options["exclude_system_pages"] = True
         if industry_report:
             site_options["rate_limit_is_unknown"] = True
+            if deduplicate_filters:
+                site_options["deduplicate_filters"] = True
         for proposed in chain(site_findings.evaluate(view, **site_options),
                               market, competitor_findings.evaluate(view), gbp, hours_outcomes, observations):
             outcome = RuleOutcome.model_validate(proposed.model_dump(mode="python"))

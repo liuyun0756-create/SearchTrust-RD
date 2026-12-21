@@ -132,7 +132,7 @@ from app.report_v22.customer_report_version import (
 )
 
 
-from app.report_v22.customer_narrative import CustomerNarrative
+from app.report_v22.customer_narrative import CustomerNarrative, profile_match_kind
 
 
 class AnalysisInputManifest(StrictModel):
@@ -158,6 +158,8 @@ class AnalysisInputManifest(StrictModel):
     execution_type: Literal["public_reassessment"] | None = None
     base_report_ref: ReportReference | None = None
 
+    # Absent on historical inputs. "none" is an explicit absence of a pinned receipt.
+    branch_receipt_source: Literal["none", "manual", "automatic"] | None = None
     identity_inheritance: IdentityInheritance | None = None
     customer_report_base_ruleset: BaseRuleset | None = None
 
@@ -181,6 +183,8 @@ class AnalysisInputManifest(StrictModel):
     @model_serializer(mode="wrap")
     def preserve_historical_manifest(self, handler):
         result = handler(self)
+        if self.branch_receipt_source is None:
+            result.pop("branch_receipt_source", None)
         if self.identity_inheritance is None:
             result.pop("identity_inheritance", None)
         if self.customer_report_base_ruleset is None:
@@ -198,6 +202,11 @@ class AnalysisInputManifest(StrictModel):
     @model_validator(mode="after")
     def validate_binding(self):
         inherits = self.identity_inheritance is not None
+        if "branch_receipt_source" in self.model_fields_set and (
+            self.schema_version != INDUSTRY_MANIFEST or self.branch_receipt_source is None
+            or (self.branch_receipt_source == "none") == inherits
+        ):
+            raise ValueError("receipt provenance mismatch")
         versions = {INHERITED_RULESET: INHERITED_MANIFEST, REVIEWS_RULESET: REVIEWS_MANIFEST}
         customer_report = self.ruleset_version in CUSTOMER_VERSIONS
         if (customer_report != (self.schema_version in {CUSTOMER_REPORT_MANIFEST, NARRATIVE_MANIFEST, INDUSTRY_MANIFEST})
@@ -654,6 +663,12 @@ class CapabilityReport(StrictModel):
             raise ValueError("customer report version mismatch")
         if (self.schema_version == INDUSTRY_REPORT) != bool(self.customer_narrative and self.customer_narrative.industry):
             raise ValueError("industry comparison version mismatch")
+        if self.customer_narrative:
+            kind = self.customer_narrative.customer_profile.match_kind
+            if (manifest.branch_receipt_source or kind == "automatic") and kind not in (
+                "unresolved", profile_match_kind(manifest)
+            ):
+                raise ValueError("customer profile receipt mismatch")
         if self.schema_version != INDUSTRY_REPORT and len(manifest.keyword_queries or []) > 5:
             raise ValueError("legacy keyword limit")
         if not customer_report and (inherits != (self.schema_version in {INHERITED_REPORT, REVIEWS_REPORT})

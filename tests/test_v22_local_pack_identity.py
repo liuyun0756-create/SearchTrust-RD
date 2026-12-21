@@ -69,11 +69,11 @@ async def test_position_only_entries_are_separate_but_named_missing_url_still_sk
         assert "SERP_LOCAL_PACK_UNNAMED_RESULT" in run.limitations
         assert "SERP_LOCAL_PACK_RESULT_SKIPPED" in run.limitations
         local = [r for r in run.results if r.result_type == "local_pack"]
-        assert len(local) == 1 and local[0].position == 2 and local[0].url is None
+        assert len(local) == 1 and local[0].position == 1 and local[0].url is None
 
 
 @pytest.mark.anyio
-async def test_fourth_smoke_shape_identifies_positions_four_and_three_and_checks_all_words():
+async def test_fourth_smoke_excludes_unidentified_slot_and_checks_all_words():
     fixture = json.loads((Path(__file__).parent / "fixtures/v22_serp_market/local-pack-bef66e51-redacted.json").read_text())
     _, request = keyword_input()
     gbp = next(s for s in request.evidence_input.sources if s.kind == "public_gbp")
@@ -100,7 +100,7 @@ async def test_fourth_smoke_shape_identifies_positions_four_and_three_and_checks
     module = build_keyword_visibility(request)
     again = build_keyword_visibility(request)
     assert [(r.local_pack.status, r.local_pack.position) for r in module.rows] == [
-        ("observed", 4), ("not_detected", None), ("observed", 3)]
+        ("observed", 3), ("not_detected", None), ("observed", 2)]
     assert module.local_pack.checked_keywords == module.local_pack.total_keywords == 3
     assert module.local_pack.observed_keywords == 2
     assert canonical_json_bytes(module) == canonical_json_bytes(again)
@@ -108,3 +108,33 @@ async def test_fourth_smoke_shape_identifies_positions_four_and_three_and_checks
     assert len(calls) == 6  # all FixtureProvider calls; pytest disables sockets
     for run in snapshot.query_runs:
         assert "SERP_LOCAL_PACK_UNNAMED_RESULT" in run.limitations
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("marker", [{"type": "Sponsored"}, {"ads": True}, {"sponsored": "true"}, {"is_ad": 1}])
+async def test_excludes_explicit_local_ads_and_unnamed_slots_but_keeps_the_named_listing(marker):
+    raw = [
+        {"position": 1, "lsig": "same"},
+        {"position": 2, "title": "First", "place_id": "101", "lsig": "same", "website": "https://first.test"},
+        {"position": 3, "title": "Promoted", "place_id": "102", **marker},
+        {"position": 4, "title": "Next", "place_id": "103", "sponsored": False, "website": "https://next.test"},
+    ]
+    clean = sanitize_serp_payload({"local_results": {"places": raw}}, "google")
+    assert sanitize_serp_payload(clean, "google") == clean
+    assert clean["local_results"][2]["sponsored"] is True
+    snapshot = await collect_with_section(raw)
+    for run in snapshot.query_runs:
+        assert {"SERP_LOCAL_PACK_AD_EXCLUDED", "SERP_LOCAL_PACK_UNNAMED_RESULT"} <= set(run.limitations)
+        assert [(r.position, r.provider_cid, r.rank_source) for r in run.results if r.result_type == "local_pack"] == [
+            (1, "101", "response_order"), (2, "103", "response_order")]
+
+
+@pytest.mark.anyio
+async def test_unknown_keyed_record_and_sparse_provider_positions_are_not_assumed_paid():
+    rows = [{"position": 1, "place_id": "200"}, {"position": 4, "title": "Firm", "place_id": "201",
+             "sponsored": "false", "website": "https://firm.test"}]
+    snapshot = await collect_with_section(rows)
+    for run in snapshot.query_runs:
+        assert "SERP_LOCAL_PACK_RESULT_SKIPPED" in run.limitations
+        assert "SERP_LOCAL_PACK_AD_EXCLUDED" not in run.limitations
+        assert [(r.position, r.rank_source) for r in run.results if r.result_type == "local_pack"] == [(4, "provider_position")]

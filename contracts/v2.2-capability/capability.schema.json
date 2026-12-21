@@ -266,6 +266,23 @@
           ],
           "default": null
         },
+        "branch_receipt_source": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "manual",
+                "automatic"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch Receipt Source"
+        },
         "business": {
           "$ref": "#/$defs/BusinessScope"
         },
@@ -2930,6 +2947,7 @@
           "enum": [
             "machine_matched",
             "human_confirmed",
+            "automatic",
             "unresolved"
           ],
           "title": "Match Kind",

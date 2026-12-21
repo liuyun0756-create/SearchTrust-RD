@@ -190,6 +190,7 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
                     **({"sampling_quality": True} if sampling_quality else {}),
                     **({"opening_hours": True} if opening_hours else {}),
                     **({"observed_positions": True} if positions else {}),
+                    **({"deduplicate_filters": True} if manifest.branch_receipt_source else {}),
                     **({"industry_report": True} if manifest.ruleset_version == INDUSTRY_RULESET else {}),
                     **({"ruleset_version": CUSTOMER_REPORT_RULESET} if customer_report
                        else {"ruleset_version": manifest.content_ruleset} if manifest.content_ruleset in {LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET} else {}),

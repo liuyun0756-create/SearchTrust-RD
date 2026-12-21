@@ -224,7 +224,11 @@ class CapabilityAcquisitionPreparer:
         if self.customer_report_enabled:
             from app.report_v22.customer_report_version import promote_public_manifest
 
-            manifest = promote_public_manifest(manifest, narrative=self.customer_narrative_enabled, industry=industry)
+            source = "none"
+            if pin is not None:
+                source = "automatic" if isinstance(pin, PinnedPreflightBranch) and pin.evidence.receipt_source == "automatic" else "manual"
+            manifest = promote_public_manifest(manifest, narrative=self.customer_narrative_enabled,
+                                               industry=industry, receipt_source=source)
         # Do not compensate on a timeout: SQL may have committed. The next begin
         # recovers its dispatch; the database deadline handles genuine orphans.
         await self.repository.prepare(manifest=manifest, request=value, run_generation=receipt.run_generation)

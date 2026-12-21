@@ -13,7 +13,7 @@ CONTRACT_VERSION = "2.2.25"
 CUSTOMER_VERSIONS = {INDUSTRY_RULESET: (INDUSTRY_MANIFEST, INDUSTRY_REPORT), RULESET: (MANIFEST_SCHEMA, REPORT_SCHEMA), NARRATIVE_RULESET: (NARRATIVE_MANIFEST, NARRATIVE_REPORT)}
 
 
-def promote_public_manifest(manifest, *, narrative=False, industry=False):
+def promote_public_manifest(manifest, *, narrative=False, industry=False, receipt_source=None):
     """Change the envelope while preserving the selected feature set and sources."""
     from app.jobs_v22.digest import canonical_json_bytes, verified_request_digest
     from app.report_v22.capability import AnalysisInputManifest
@@ -25,5 +25,7 @@ def promote_public_manifest(manifest, *, narrative=False, industry=False):
     raw = manifest.model_dump(mode="json", exclude={"input_checksum"})
     raw.update(schema_version=CUSTOMER_VERSIONS[ruleset][0], ruleset_version=ruleset,
                customer_report_base_ruleset=manifest.content_ruleset)
+    if industry and receipt_source is not None:
+        raw["branch_receipt_source"] = receipt_source
     raw["input_checksum"] = verified_request_digest(raw)
     return AnalysisInputManifest.model_validate_json(canonical_json_bytes(raw))
