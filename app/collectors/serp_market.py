@@ -28,7 +28,7 @@ from app.collectors.serp_market_requests import SerpPlannedCall, SerpSearchPlan
 from app.jobs_v22.collection_json import normalize_collection_json
 from app.jobs_v22.digest import request_digest
 
-SERP_MARKET_PARSER_VERSION = "serp_market_v4"
+SERP_MARKET_PARSER_VERSION = "serp_market_v5"
 
 
 @dataclass(frozen=True)
@@ -97,6 +97,14 @@ def _result_section(payload: dict[str, Any], section: str, engine: str) -> Any:
     return raw
 
 
+def _explicit_local_ad(item: dict[str, Any]) -> bool:
+    # Do not infer sponsorship from lsig, rank, a missing name or a business category.
+    if str(item.get("type", "")).strip().casefold() in {"ad", "ads", "advertisement", "sponsored", "sponsored listing"}:
+        return True
+    return any(str(item.get(key, "")).strip().casefold() in {"true", "1", "ad", "sponsored"}
+               for key in ("ad", "ads", "is_ad", "sponsored", "is_sponsored"))
+
+
 def sanitize_serp_payload(payload: dict[str, Any], engine: str) -> dict[str, Any]:
     """Keep only bounded fields needed by deterministic market normalization."""
     sanitized: dict[str, Any] = {}
@@ -143,6 +151,8 @@ def sanitize_serp_payload(payload: dict[str, Any], engine: str) -> dict[str, Any
                 if key in item and (value := _bounded_text(item.get(key), limit)) is not None:
                     clean[key] = value
             if engine == "google" and section == "local_results":
+                if _explicit_local_ad(item):
+                    clean["sponsored"] = True
                 links = item.get("links")
                 if isinstance(links, dict):
                     safe_links = {
@@ -295,24 +305,40 @@ def _normalize_results(
         if raw_section is not None and not isinstance(raw_section, list):
             limitations.append(f"SERP_{result_type.upper()}_SECTION_INVALID")
             continue
+        excluded_positions: set[int] = set()
+        excluded_rows = 0
         for response_index, item in enumerate((raw_section or [])[:SERP_RESULT_LIMIT_PER_TYPE], start=1):
             if not isinstance(item, dict):
                 limitations.append(f"SERP_{result_type.upper()}_RESULT_SKIPPED")
                 continue
             display_name = _bounded_text(item.get("title") or item.get("name"), 240)
+            if result_type == "local_pack":
+                ad = _explicit_local_ad(item)
+                empty = not display_name and not any(
+                    _bounded_text(item.get(key), 500) for key in ("cid", "data_id", "place_id")
+                ) and not _local_pack_url(item)[0]
+                if ad or empty:
+                    # A provider position is not necessarily an organic rank. Count
+                    # only actual exclusions, never infer an ad from a gap in numbering.
+                    skipped = _integer(item.get("position"), minimum=1, maximum=10_000)
+                    if skipped is not None:
+                        excluded_positions.add(skipped)
+                    excluded_rows += 1
+                    limitations.append("SERP_LOCAL_PACK_AD_EXCLUDED" if ad else "SERP_LOCAL_PACK_UNNAMED_RESULT")
+                    continue
             if display_name is None:
-                # Preserve an unnamed position-only observation without treating
-                # it as lost business data. Other malformed shapes stay skipped.
-                limitations.append(
-                    "SERP_LOCAL_PACK_UNNAMED_RESULT"
-                    if result_type == "local_pack" and set(item) == {"position"}
-                    else f"SERP_{result_type.upper()}_RESULT_SKIPPED"
-                )
+                # A keyed but unreadable result might still be a business.
+                limitations.append(f"SERP_{result_type.upper()}_RESULT_SKIPPED")
                 continue
             provider_position = _integer(item.get("position"), minimum=1, maximum=10_000)
             position = provider_position or response_index
             rank_source = "provider_position" if provider_position is not None else "response_order"
             if result_type == "local_pack":
+                removed = (sum(slot < position for slot in excluded_positions)
+                           if provider_position is not None else excluded_rows)
+                if removed:
+                    position -= removed
+                    rank_source = "response_order"
                 url, domain = _local_pack_url(item)
             else:
                 url_value = item.get("website") if result_type != "organic" else item.get("link")
