@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 from collections import Counter, deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Protocol, cast
 from urllib.parse import urlsplit
@@ -36,7 +36,7 @@ from app.collectors.site_inventory_models import (
     SelectedPageRecord,
     SiteInventorySnapshot, SiteInventorySnapshotV2, SiteInventorySnapshotV3, InventoryPageRecordV2,
 )
-from app.collectors.site_inventory_selection import RankedPage, classify_page, select_key_pages
+from app.collectors.site_inventory_selection import RankedPage, ServiceScope, classify_page, select_key_pages
 from app.collectors.site_inventory_urls import SiteScope, canonicalize_inventory_url
 from app.collectors.site_page_scope import SYSTEM_PAGE_EXCLUSION, is_system_page
 from app.preflight_v22.urls import UrlSafetyError, UrlUnreachableError
@@ -137,6 +137,7 @@ class SiteInventoryCollector:
         self.contact_coverage = contact_coverage
         self.reuse_deep_structure = reuse_deep_structure and resource_limits
         self.customer_page_scope = customer_page_scope
+        self._service_scope: ServiceScope | None = None
         self._excluded_system_page = False
         self._restored_structures: dict[str, InventoryPageRecord] = {}
         self.contact_urls: list[str] = []
@@ -294,9 +295,14 @@ class SiteInventoryCollector:
         for url in self.contact_urls:
             add_candidate(url, "internal_link", 1)
 
+        if self.customer_page_scope or discovery_limit < configured_limit:
+            home = extract_html_structure(root_response.decode(), page_url=root_response.final_url, scope=scope)
+        if self.customer_page_scope:
+            self._service_scope = ServiceScope(
+                frozenset(url.rstrip("/") for url in home.navigation_links), primary_service, target_market,
+            )
         if discovery_limit < configured_limit:
             # Don't let sitemap order exhaust a slow host's slots before its primary navigation.
-            home = extract_html_structure(root_response.decode(), page_url=root_response.final_url, scope=scope)
             if "nofollow" not in home.meta_robots:
                 for url in sorted(home.internal_links, key=_navigation_priority):
                     add_candidate(url, "internal_link", 1)
@@ -416,6 +422,21 @@ class SiteInventoryCollector:
             limitations.append(SYSTEM_PAGE_EXCLUSION)
         if self.reuse_deep_structure:
             refreshed = self._restored_structures
+            if self._service_scope and root_response.truncated:
+                for page in pages:
+                    url = str(page.url)
+                    if page.check_status != "checked" or url.rstrip("/") not in self._service_scope.navigation:
+                        continue
+                    current = refreshed.get(url, page)
+                    result = classify_page(
+                        url=url, root_url=scope.root_url, flat_service_subjects=True,
+                        service_scope=self._service_scope,
+                        structure=HtmlStructure(current.title, current.h1, None, (), tuple(current.schema_types), (), ""),
+                    )
+                    if result.reasons == ("homepage_navigation",) and current.page_type != "contact":
+                        refreshed[url] = current.model_copy(update={
+                            "page_type": result.page_type, "classification_reasons": list(result.reasons),
+                        })
             pages = [refreshed.get(str(page.url), page) for page in pages]
             checked_pages = [page for page in pages if page.check_status == 'checked']
             # Keep the actual selection order/scores. More discovered links do not
@@ -573,13 +594,14 @@ class SiteInventoryCollector:
                 root_url=scope.root_url,
                 structure=structure,
                 flat_service_subjects=self.customer_page_scope,
+                service_scope=self._service_scope,
             )
             if self.contact_coverage and candidate.url in self.contact_urls and not response.truncated:
                 from app.collectors.site_contact_coverage import confirmed_contact
                 if confirmed_contact(structure):
                     from app.collectors.site_inventory_selection import ClassificationResult
                     classification = ClassificationResult("contact", ("verified_contact_role",))
-                elif classification.page_type == "contact":
+                elif classification.page_type == "contact" and self._service_scope is None:
                     from app.collectors.site_inventory_selection import ClassificationResult
                     classification = ClassificationResult("other", ("contact_role_unconfirmed",))
             model = InventoryPageRecordV2 if self.resource_limits else InventoryPageRecord
@@ -728,6 +750,12 @@ class SiteInventoryCollector:
             scope=scope,
             max_text_chars=2_000_000,
         )
+        # A navigation menu can follow the structural prefix. Reuse the
+        # already fetched homepage; do not enqueue new pages or re-fetch.
+        if self._service_scope and ranked.page.page_type == "home":
+            self._service_scope = replace(self._service_scope, navigation=frozenset(
+                url.rstrip("/") for url in structure.navigation_links
+            ))
         snapshot = DeepPageSnapshot(
             url=ranked.page.url,
             final_url=response.final_url,
@@ -748,7 +776,7 @@ class SiteInventoryCollector:
             from app.collectors.site_inventory_reuse import restored_record
             budget = 4_000_000 if self.contact_coverage and ranked.page.page_type in {'home', 'contact'} else self.deep_max_bytes
             refreshed = restored_record(ranked.page, response, structure, scope=scope, max_bytes=budget,
-                                        flat_service_subjects=self.customer_page_scope)
+                                        flat_service_subjects=self.customer_page_scope, service_scope=self._service_scope)
             if refreshed is not ranked.page:
                 self._restored_structures[str(ranked.page.url)] = refreshed
         return snapshot

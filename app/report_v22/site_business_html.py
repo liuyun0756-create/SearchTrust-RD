@@ -47,7 +47,7 @@ class Node:
 
 
 class HtmlTree(HTMLParser):
-    def __init__(self, text, origin_path, budget, *, ruleset_version=None):
+    def __init__(self, text, origin_path, budget, *, ruleset_version=None, html5_attributes=False):
         super().__init__(convert_charrefs=True)
         self.text, self.origin_path, self.budget = text, origin_path, budget
         self.checksum = request_digest({"html": text})
@@ -57,6 +57,7 @@ class HtmlTree(HTMLParser):
         self.node_count, self.dom_failed = 0, False
         ruleset_number = public_ruleset_number(ruleset_version)
         self.tolerate_isolated_errors = ruleset_number is not None and ruleset_number >= 18
+        self.html5_attributes = html5_attributes
         self.recoveries = []
 
     def recover(self, code, start, end):
@@ -82,11 +83,16 @@ class HtmlTree(HTMLParser):
         self.count_node()
         require(len(self.stack) <= self.budget.limits.max_html_depth, "LIMIT_EXCEEDED")
         parent, start = self.stack[-1], self.source_offset()
-        attrs_dict = dict(attrs)
+        # HTMLParser lowercases attribute names but keeps duplicate pairs.
+        # Drop subsequent values before deciding visibility, links or JSON-LD.
+        attrs_dict = dict(reversed(attrs)) if self.html5_attributes else dict(attrs)
+        duplicate = len(attrs_dict) != len(attrs)
+        if duplicate and self.html5_attributes:
+            self.recover("duplicate_attribute_ignored", start, start + len(self.get_starttag_text()))
         suppressed = parent.hidden or "hidden" in attrs_dict or (attrs_dict.get("aria-hidden") or "").casefold() == "true"
         node = Node(tag, attrs_dict, start, start + len(self.get_starttag_text()), [*parent.path, len(parent.elements)],
                     suppressed=suppressed, hidden=suppressed or tag in IGNORED, parent=parent,
-                    bad=len(attrs_dict) != len(attrs))
+                    bad=duplicate and not self.html5_attributes)
         if node.bad:
             svg = tag == "svg"
             ancestor = parent
@@ -164,11 +170,11 @@ class HtmlTree(HTMLParser):
         return node
 
 
-def parse_html(text, origin_path, budget, *, ruleset_version=None):
+def parse_html(text, origin_path, budget, *, ruleset_version=None, html5_attributes=False):
     size = len(text.encode("utf-8"))
     budget.html_bytes += size
     require(size <= budget.limits.max_html_bytes_per_page and budget.html_bytes <= budget.limits.max_html_bytes_total, "LIMIT_EXCEEDED")
-    tree = HtmlTree(text, origin_path, budget, ruleset_version=ruleset_version).finish()
+    tree = HtmlTree(text, origin_path, budget, ruleset_version=ruleset_version, html5_attributes=html5_attributes).finish()
     for item in sorted(tree.recoveries, key=lambda item: item["code"]):
         logger.info("site_business_html_recovery", extra=dict(
             ruleset_version=ruleset_version, recovery_code=item["code"], recovery_count=item["count"]))

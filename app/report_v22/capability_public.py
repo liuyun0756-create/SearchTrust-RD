@@ -336,7 +336,8 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
         if manifest.content_ruleset in {LANDING_RULESET, REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.landing_page_comparison import build_landing_comparison
             raw["landing_page_comparison"] = build_landing_comparison(
-                request, percent_discounts=customer_report, parsed_paths=narrative_paths).model_dump(mode="json")
+                request, percent_discounts=customer_report, parsed_paths=narrative_paths,
+                html5_attributes=manifest.ruleset_version == INDUSTRY_RULESET).model_dump(mode="json")
         if manifest.content_ruleset in {REASONS_RULESET, LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.comparison_reasons import build_possible_reasons
             from app.report_v22.gbp_comparison import GbpComparison
@@ -344,7 +345,8 @@ def _public_report_content(manifest: AnalysisInputManifest, value: PublicFinding
             raw["possible_reasons"] = build_possible_reasons(GbpComparison.model_validate_json(canonical_json_bytes(raw["gbp_comparison"])), LandingComparison.model_validate_json(canonical_json_bytes(raw["landing_page_comparison"]))).model_dump(mode="json")
         if manifest.content_ruleset in {LOCAL_ENTITY_RULESET, ACTION_ADVICE_RULESET}:
             from app.report_v22.local_entity_coverage import build_local_entity_coverage
-            raw["local_entity_coverage"] = build_local_entity_coverage(request).model_dump(mode="json")
+            raw["local_entity_coverage"] = build_local_entity_coverage(
+                request, html5_attributes=manifest.ruleset_version == INDUSTRY_RULESET).model_dump(mode="json")
         if narrative_paths is not None:
             from app.report_v22.customer_narrative import build_customer_narrative
             raw["customer_narrative"] = build_customer_narrative(manifest, request, raw, parsed_paths=narrative_paths).model_dump(mode="json")

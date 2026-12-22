@@ -227,7 +227,7 @@ def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=Fa
         hours_observations = {}
         if opening_hours:
             from app.report_v22.opening_hours import inspect_hours, observations
-            hours = inspect_hours(request, schema_vocab=customer_report)
+            hours = inspect_hours(request, schema_vocab=customer_report, html5_attributes=industry_report)
             for source in inputs.sources:
                 if source.kind in {"site", "public_gbp"}:
                     rows = hours["site_candidates" if source.kind == "site" else "gbp_candidates"]
@@ -253,6 +253,7 @@ def build_public_findings(value: PublicFindingsInput | dict, *, text_patterns=Fa
                 limits=request.site_business_limits,
             ), text_patterns=text_patterns, gbp_phone=gbp_phone, gbp_address=gbp_address,
                 country=identity.primary_location.country_code, resource_limits=resource_limits,
+                **({"html5_attributes": True} if industry_report else {}),
                 **({"ruleset_version": ruleset_version} if ruleset_version is not None else {}))
             resource_pages = [str(p.requested_url) for p in facts.pages if any(d.code == "resource_limit" for d in p.diagnostics)]
             selection = select_site_business_candidates(facts, identity, request.site_gbp_alignment_limits)

@@ -188,7 +188,8 @@ class CapabilityAcquisitionPreparer:
         excess = max(0, generation_size - INDUSTRY_CANONICAL_TARGET) if industry else 0
         if excess or generation_size > MAX_GENERATION_CANONICAL_BYTES:
             limited = bound_customer_html(collected, max_html_bytes=value.site_business_limits.max_html_bytes_total,
-                required_urls=receipt.business.target_pages, trim_optional_bytes=excess)
+                required_urls=receipt.business.target_pages, trim_optional_bytes=excess,
+                hard_excess=generation_size - MAX_GENERATION_CANONICAL_BYTES)
             if limited is not collected:
                 collected = limited
                 manifest, value = build_input(collected)

@@ -47,7 +47,7 @@ from app.report_v22.models import StrictModel
 
 _CHECKPOINT_VERSION = "site_inventory_v1"
 DEEP_STRUCTURE_CHECKPOINT_VERSION = "site_inventory_v5"
-CUSTOMER_PAGE_SCOPE_VERSION = "site_inventory_v6"
+CUSTOMER_PAGE_SCOPE_VERSION = "site_inventory_v7"
 
 
 class Fetcher(Protocol):

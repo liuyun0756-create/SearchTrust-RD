@@ -244,3 +244,23 @@ def test_explicit_selected_service_urls_are_protected_even_without_service_class
     assert canonical_json_bytes(retained[str(target.url)].deep_snapshot)==before
     with pytest.raises(DeterministicJobError,match='^V22_CAPABILITY_FREEZE_TOO_LARGE$'):
         bound_customer_html(original,max_html_bytes=1_600_000,required_urls=[str(target.url)])
+
+
+def test_budget_reserves_service_then_contact_and_freezes_trimmed_page_metadata():
+    args, _, _ = large_tour_inputs(service_pages=1)
+    original = args["collected"]
+    site = original.site_inventory
+    contact = site.selected_pages[-1]
+    contact.page_type = contact.deep_snapshot.page_type = site.pages[-1].page_type = "contact"
+    contact.selection_score = 0
+    site.page_type_counts = [InventoryCount(label=k, count=v) for k, v in Counter(p.page_type for p in site.pages).items()]
+    site.pages[2].title, site.pages[2].h1 = "Sample title", "Heading"
+    for budget, expected in [(3_100_000, {"home", "service_detail"}), (4_600_000, {"home", "service_detail", "contact"})]:
+        result = bound_customer_html(original, max_html_bytes=budget, trim_optional_bytes=1).site_inventory
+        assert {p.page_type for p in result.selected_pages if p.deep_snapshot} == expected
+        assert result.deep_analyzed_count == len(expected)
+        frozen = json.loads(canonical_json_bytes(result))
+        page = frozen["pages"][2]
+        assert (page["title"], page["h1"], page["page_type"]) == ("Sample title", "Heading", "blog_post")
+        selected = next(p for p in frozen["selected_pages"] if p["url"] == page["url"])
+        assert selected["deep_snapshot"] is None and "resource_limit" in selected["selection_reasons"]

@@ -156,7 +156,7 @@ def prepare_landing_input(manifest, request):
     return AnalysisInputManifest.model_validate_json(canonical_json_bytes(raw)), request
 
 
-def extract_content(deep, *, city, business_name, snapshot_id, path, city_positions=None, percent_discounts=False, parsed_paths=None):
+def extract_content(deep, *, city, business_name, snapshot_id, path, city_positions=None, percent_discounts=False, parsed_paths=None, html5_attributes=False):
     """Positive observations only. No provider, file, clock, or mutable input."""
     found = {key: [] for key in METRICS}
     if not deep.html or not deep.text or len(deep.html) > 5_000_000:
@@ -165,7 +165,7 @@ def extract_content(deep, *, city, business_name, snapshot_id, path, city_positi
         from app.report_v22.site_business_html import parse_html, ParseBudget
         from app.report_v22.site_business_models import SiteBusinessLimits
         from app.report_v22.site_business_errors import SiteBusinessError
-        options = {}
+        options = {"html5_attributes": True} if html5_attributes else {}
         if city_positions is not None:
             from app.report_v22.site_business_html import HTML_TOLERANCE_RULESET
             options['ruleset_version'] = HTML_TOLERANCE_RULESET
@@ -298,7 +298,7 @@ def extract_content(deep, *, city, business_name, snapshot_id, path, city_positi
     return found
 
 
-def build_landing_comparison(request, *, percent_discounts=False, parsed_paths=None):
+def build_landing_comparison(request, *, percent_discounts=False, parsed_paths=None, html5_attributes=False):
     from app.report_v22.evidence_adapters.site_counts import eligible_html
     from app.collectors.site_inventory_models import SITE_PAGE_TYPE_ORDER
     from app.report_v22.evidence_bindings import host
@@ -321,7 +321,8 @@ def build_landing_comparison(request, *, percent_discounts=False, parsed_paths=N
                     continue
                 deep_count += 1
                 found = extract_content(deep, city=city, business_name=name, snapshot_id=source.binding.snapshot_id,
-                    path=path + f'/selected_pages/{index}/deep_snapshot', percent_discounts=percent_discounts, parsed_paths=parsed_paths)
+                    path=path + f'/selected_pages/{index}/deep_snapshot', percent_discounts=percent_discounts, parsed_paths=parsed_paths,
+                    html5_attributes=html5_attributes)
                 for key in METRICS:
                     for evidence in found[key]:
                         if key == 'local_entities' and metrics[key]:

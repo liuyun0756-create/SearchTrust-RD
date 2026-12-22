@@ -52,7 +52,7 @@ class LocalEntityCoverage(StrictModel):
         return self
 
 
-def build_local_entity_coverage(request):
+def build_local_entity_coverage(request, *, html5_attributes=False):
     city = request.evidence_input.context.target_market.city
     source = next((s for s in request.evidence_input.sources if s.kind == 'site'), None)
     entries = []
@@ -69,7 +69,8 @@ def build_local_entity_coverage(request):
             scan = CityPositionScan()
             found = extract_content(deep, city=city, business_name=request.business_identity.business_name,
                                     snapshot_id=source.binding.snapshot_id,
-                                    path=f'/payload/selected_pages/{index}/deep_snapshot', city_positions=scan)
+                                    path=f'/payload/selected_pages/{index}/deep_snapshot', city_positions=scan,
+                                    html5_attributes=html5_attributes)
             entries.extend(found['local_entities'])
             complete &= scan.complete
     evidence = []
