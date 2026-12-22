@@ -149,11 +149,11 @@ def parse_spec(value):
     return parse_week('\n'.join(f"{day}: {', '.join(parts)}" for day,parts in by_day.items()),structured=True)
 
 
-def extract_page(html, *, url, path, identity, budget, schema_vocab=False):
+def extract_page(html, *, url, path, identity, budget, schema_vocab=False, html5_attributes=False):
     """Source-position candidates. Schema ownership uses the existing extractor."""
     candidates=[]
     try:
-        tree=parse_html(html,path,budget)
+        tree=parse_html(html,path,budget,html5_attributes=html5_attributes)
         drafts, diagnostics, documents=jsonld_candidates(
             tree,url,url,SiteScope.from_root(str(identity.site_url)),schema_vocab=schema_vocab)
         # Ownership checks in the old extractor are retained, not relaxed by names/hours.
@@ -222,7 +222,7 @@ def extract_page(html, *, url, path, identity, budget, schema_vocab=False):
     return list(unique.values())
 
 
-def site_candidates(source, identity, *, schema_vocab=False):
+def site_candidates(source, identity, *, schema_vocab=False, html5_attributes=False):
     if source is None or identity is None:return []
     limits=SiteBusinessLimits().model_dump();limits.update(max_html_bytes_per_page=4_000_000,max_html_bytes_total=10_000_000)
     budget=ParseBudget(SimpleNamespace(**limits));rows=[]
@@ -231,7 +231,7 @@ def site_candidates(source, identity, *, schema_vocab=False):
         if deep is None or selected.page_type not in {'home','contact'}:continue
         path=f'/payload/selected_pages/{index}/deep_snapshot/html'
         if not in_scope(str(deep.final_url),SiteScope.from_root(str(identity.site_url))) or not 200<=deep.status_code<300:continue
-        rows.extend(extract_page(deep.html,url=deep.final_url,path=path,identity=identity,budget=budget,schema_vocab=schema_vocab))
+        rows.extend(extract_page(deep.html,url=deep.final_url,path=path,identity=identity,budget=budget,schema_vocab=schema_vocab,html5_attributes=html5_attributes))
     return rows
 
 
@@ -276,10 +276,10 @@ def compare_candidates(site, gbp, *, eligible=True):
         compared_days=[DAYS[int(d)] for d in common],omitted_days=[d for i,d in enumerate(DAYS) if str(i) not in common])
 
 
-def inspect_hours(request, *, schema_vocab=False):
+def inspect_hours(request, *, schema_vocab=False, html5_attributes=False):
     sources={s.kind:s for s in request.evidence_input.sources}
     site,gbp=sources.get('site'),sources.get('public_gbp')
-    left,right=site_candidates(site,request.business_identity,schema_vocab=schema_vocab),gbp_candidates(gbp)
+    left,right=site_candidates(site,request.business_identity,schema_vocab=schema_vocab,html5_attributes=html5_attributes),gbp_candidates(gbp)
     eligible=bool(request.business_identity and site and gbp and all(eligibility(s,request.evidence_input.context.evaluated_at) is None for s in (site,gbp)))
     compared=compare_candidates(left,right,eligible=eligible)
     return dict(**compared,site_candidates=left,gbp_candidates=right,

@@ -171,3 +171,32 @@ def test_unterminated_end_tag_diagnostic_uses_input_end():
     tree.feed('before')
     tree.handle_endtag('div')
     assert tree.recoveries[0]['end'] == len(tree.text)
+
+
+def parse_industry(html, **limits):
+    return parse_html(html, '/saved/html', ParseBudget(SiteBusinessLimits(**limits)),
+                      ruleset_version='v22_capability_public_v26', html5_attributes=True)
+
+
+def test_wordpress_uses_first_attribute_before_visibility_and_link_checks():
+    html = ('<div data-id="first" DATA-ID="second" data-id="third" aria-hidden="false" aria-hidden="true">'
+            '<a href="/hvac" HREF="/ignored">HVAC</a></div>'
+            '<p aria-hidden="true" aria-hidden="false">Hidden</p>')
+    tree = parse_industry(html)
+    assert not tree.dom_failed
+    assert tree.at_path([0]).attrs['data-id'] == 'first'
+    assert tree.at_path([0, 0]).attrs['href'] == '/hvac'
+    assert visible_text(tree.at_path([0])) == 'HVAC'
+    assert visible_text(tree.at_path([1])) == ''
+    assert tree.recoveries == [dict(code='duplicate_attribute_ignored', start=0,
+                                    end=html.index('>') + 1, count=3)]
+
+
+@pytest.mark.parametrize('body', ['<b>broken</div>', 'Unclosed', '<svg><g></svg></div>'])
+def test_first_attribute_wins_does_not_hide_malformed_structure(body):
+    assert parse_industry('<div data-id="a" data-id="b">' + body).dom_failed
+
+
+def test_duplicate_attributes_still_count_towards_byte_limit():
+    with pytest.raises(SiteBusinessError, match='LIMIT_EXCEEDED'):
+        parse_industry('<p id="a" id="b">Text</p>', max_html_bytes_per_page=20)

@@ -1,0 +1,229 @@
+[
+  {
+    "url": "https://www.justcallburton.com/",
+    "title": "Omaha, NE Home Services: HVAC, Plumbing & Electrical",
+    "h1": "Omaha’s Trusted Home Services Company",
+    "schema": [
+      "GeoCoordinates",
+      "HVACBusiness",
+      "ImageObject",
+      "OpeningHoursSpecification",
+      "Organization",
+      "PostalAddress",
+      "SearchAction",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/contact",
+    "title": "Request a Free Home Service Estimate in Omaha, NE",
+    "h1": "Schedule Service with Burton",
+    "schema": [
+      "Article",
+      "BreadcrumbList",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/hvac",
+    "title": "HVAC Company in Omaha, NE: Local Heating & Cooling Service",
+    "h1": "HVAC Contractor in Omaha, NE",
+    "schema": [
+      "Answer",
+      "Article",
+      "BreadcrumbList",
+      "FAQPage",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "Question",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/plumbing",
+    "title": "Plumbers in Omaha, NE: Leak Repair & Plumbing Replacements",
+    "h1": "Plumbers In Omaha",
+    "schema": [
+      "Answer",
+      "Article",
+      "BreadcrumbList",
+      "FAQPage",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "Question",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/electrical",
+    "title": "Electricians in Omaha, NE: Repairs, Wiring & Panels (24/7 service)",
+    "h1": "Omaha, NE Electrician",
+    "schema": [
+      "Answer",
+      "Article",
+      "BreadcrumbList",
+      "FAQPage",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "Question",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/about",
+    "title": "About Burton: Omaha, NE HVAC, Plumbing & Electric Since 89'",
+    "h1": "About Burton",
+    "schema": [
+      "Article",
+      "BreadcrumbList",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/service-areas",
+    "title": "Burton's HVAC, Plumbing, & Electrical Service Areas",
+    "h1": "Service Areas",
+    "schema": [
+      "Article",
+      "BreadcrumbList",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/hvac/heating",
+    "title": "Omaha, NE Furnace Contractors: Repair, Replace, Install",
+    "h1": "Omaha, NE Furnace Company",
+    "schema": [
+      "Answer",
+      "Article",
+      "BreadcrumbList",
+      "FAQPage",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "Question",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/hvac/cooling",
+    "title": "Omaha, NE Air Conditioning Company: Repair & Replace",
+    "h1": "Air Conditioning Service in Omaha, NE",
+    "schema": [
+      "Answer",
+      "Article",
+      "BreadcrumbList",
+      "FAQPage",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "Question",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/hvac/air-quality",
+    "title": "Indoor Air Quality Company in Omaha, NE: Clean & Purify",
+    "h1": "Omaha, NE Indoor Air Quality Solutions",
+    "schema": [
+      "Answer",
+      "Article",
+      "BreadcrumbList",
+      "FAQPage",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "Question",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/hvac/geothermal",
+    "title": "Geothermal Heating & Cooling Services in Omaha, NE",
+    "h1": "Omaha, NE Geothermal Installers",
+    "schema": [
+      "Article",
+      "BreadcrumbList",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/electrical/generators",
+    "title": "Home Generator Installation & Repair in Omaha, NE",
+    "h1": "Generator Installers",
+    "schema": [
+      "Article",
+      "BreadcrumbList",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  },
+  {
+    "url": "https://www.justcallburton.com/about/reviews",
+    "title": "Burton Reviews | Omaha, NE HVAC, Electrical & Plumbing",
+    "h1": "Burton's Reviews",
+    "schema": [
+      "Article",
+      "BreadcrumbList",
+      "ImageObject",
+      "ListItem",
+      "Organization",
+      "Person",
+      "WebPage",
+      "WebSite"
+    ],
+    "nav": true
+  }
+]

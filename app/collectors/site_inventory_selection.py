@@ -6,8 +6,9 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
+from app.industry_profiles.catalog import CATALOG
 from app.api.v2.models import FirstPartySnapshotEnvelope
 from app.collectors.site_inventory_html import HtmlStructure
 from app.collectors.site_inventory_models import (
@@ -66,12 +67,67 @@ def _flat_service_page(segments: list[str], text: str, *, flat_service_subjects=
     return None
 
 
+_TRADE_TERMS = frozenset(
+    term.casefold()
+    for line in CATALOG["plumbing_hvac"]["lines"]
+    for term in [line["head"], *line["signals"], *line["services"]]
+) | {
+    "electrical", "electrician", "electricians", "electrical services", "plumbers",
+    "cooling", "indoor air quality", "air quality", "geothermal", "generators", "generator",
+    "water heaters", "water heater", "drains", "sewer", "sewer repair", "roofing",
+    "ventilation", "insulation", "ductwork", "emergency plumbing", "panel upgrade",
+}
+_DATED_PATH = re.compile(r"(?:^|[/_-])(?:19|20)\d{2}[/_-](?:0?[1-9]|1[0-2])(?:[/_-]|$)")
+
+
+def _words(value: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", unquote(value).casefold()))
+
+
+@dataclass(frozen=True)
+class ServiceScope:
+    navigation: frozenset[str]
+    primary_service: str
+    market: str
+
+    def classify(self, url: str, segments: list[str], h1: str) -> ClassificationResult | None:
+        if not segments:
+            return None
+        leaf = segments[-1]
+        if leaf in {"blog", "news", "insights", "articles"}:
+            return ClassificationResult("blog_index", ("blog_index_path",))
+        if set(segments) & {"blog", "news", "insights", "articles"} or _DATED_PATH.search("/".join(segments)):
+            return ClassificationResult("blog_post", ("blog_path",))
+        if leaf in {"contact", "contact-us", "get-in-touch"}:
+            return ClassificationResult("contact", ("contact_path",))
+        if leaf in {"about", "about-us", "our-story"}:
+            return ClassificationResult("about", ("about_path",))
+        if set(segments) & {"careers", "career", "jobs", "employment", "reviews", "testimonials",
+                             "faq", "faqs", "team", "staff", "privacy", "terms", "legal"}:
+            return None
+        if leaf in {"service", "services", "what-we-do"}:
+            return ClassificationResult("service_index", ("service_index_path",))
+        if url.rstrip("/") in self.navigation:
+            return ClassificationResult("service_detail", ("homepage_navigation",))
+        slug, heading = _words(leaf), _words(h1)
+        terms = _TRADE_TERMS | {_words(self.primary_service)}
+        if any(part and part in terms for part in (slug, heading)):
+            return ClassificationResult("service_detail", ("service_subject",))
+        city = _words(self.market.split(",")[0])
+        for part in (_words("/".join(segments)), heading):
+            phrase = f" {part} "
+            if city and f" {city} " in phrase and any(f" {t} " in phrase for t in terms if t):
+                return ClassificationResult("service_detail", ("city_and_service",))
+        return None
+
+
 def classify_page(
     *,
     url: str,
     root_url: str,
     structure: HtmlStructure,
     flat_service_subjects: bool = False,
+    service_scope: ServiceScope | None = None,
 ) -> ClassificationResult:
     path = urlsplit(url).path.rstrip("/") or "/"
     root_path = urlsplit(root_url).path.rstrip("/") or "/"
@@ -85,11 +141,15 @@ def classify_page(
     path_tokens = {token for segment in segments for token in re.split(r"[-_]+", segment)}
     if path_tokens.intersection({"privacy", "terms", "legal", "cookie", "cookies"}):
         return ClassificationResult("legal", ("legal_path",))
+    if service_scope is not None:
+        match = service_scope.classify(url, segments, structure.h1 or "")
+        if match is not None:
+            return match
     if path_tokens.intersection({"faq", "faqs", "questions"}) or "frequently asked" in text or "common questions" in text:
         return ClassificationResult("faq", ("faq_signal",))
     if "product" in schema_types:
         return ClassificationResult("product_detail", ("schema_product",))
-    if schema_types.intersection({"blogposting", "newsarticle", "article"}):
+    if service_scope is None and schema_types.intersection({"blogposting", "newsarticle", "article"}):
         return ClassificationResult("blog_post", ("schema_article",))
     if any(token in segments for token in {"contact", "contact-us", "get-in-touch"}):
         return ClassificationResult("contact", ("contact_path",))
@@ -112,7 +172,7 @@ def classify_page(
         return ClassificationResult("service_index", ("service_index_path",))
     if "services" in segments or "service" in schema_types:
         return ClassificationResult("service_detail", ("service_detail_signal",))
-    if segments and segments[-1] in {"blog", "news", "insights", "resources"}:
+    if service_scope is None and segments and segments[-1] in {"blog", "news", "insights", "resources"}:
         return ClassificationResult("blog_index", ("blog_index_path",))
     if any(token in segments for token in {"blog", "news", "insights"}):
         return ClassificationResult("blog_post", ("blog_path",))

@@ -8,7 +8,7 @@ from app.collectors.site_inventory_urls import SiteScope, canonicalize_inventory
 
 
 def restored_record(record, response: SiteFetchResponse, structure: HtmlStructure, *, scope: SiteScope, max_bytes: int,
-                    flat_service_subjects=False):
+                    flat_service_subjects=False, service_scope=None):
     if not getattr(record, 'structural_truncated', False):
         return record
     requested = canonicalize_inventory_url(response.requested_url, scope=scope)
@@ -21,7 +21,7 @@ def restored_record(record, response: SiteFetchResponse, structure: HtmlStructur
             or response.response_bytes > max_bytes):
         return record
     classification = classify_page(url=str(record.url), root_url=scope.root_url, structure=structure,
-                                   flat_service_subjects=flat_service_subjects)
+                                   flat_service_subjects=flat_service_subjects, service_scope=service_scope)
     return type(record).model_validate({**record.model_dump(mode='json'),
         'structural_truncated': False, 'status_code': response.status_code, 'final_url': response.final_url,
         'content_type': response.content_type[:200], 'response_bytes': response.response_bytes,
