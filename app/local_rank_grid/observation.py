@@ -7,10 +7,16 @@ import re
 from datetime import datetime
 from urllib.parse import urlsplit, urlunsplit
 
+from pydantic import ConfigDict, TypeAdapter, ValidationError
+
 from app.integrations.serpapi import serpapi_payload_error
 from app.local_rank_grid.config import CONFIG, Country
 from app.local_rank_grid.identity import Coordinates, google_ids, gps
 from app.local_rank_grid.models import Failure, GridCenter, GridListing, GridPoint, GridPosition
+from app.report_v22.public_gbp_models import HoursValue
+
+
+_HOURS = TypeAdapter(HoursValue, config=ConfigDict(strict=True, str_strip_whitespace=True))
 
 
 def positions(center: Coordinates) -> list[GridPosition]:
@@ -50,7 +56,7 @@ def _text(value, maximum: int = 300) -> str | None:
     if not isinstance(value, str):
         return None
     value = value.strip()
-    if not value or len(value) > maximum or re.search(r"api[_-]?key\s*[:=]", value, re.I):
+    if (not value or len(value) > maximum or re.search(r"[\x00\ud800-\udfff]|api[_-]?key\s*[:=]", value, re.I)):
         return None
     return value
 
@@ -65,6 +71,31 @@ def _website(value) -> str | None:
     return None
 
 
+def _categories(record: dict) -> list[str]:
+    values = record.get("types")
+    unique = {}
+    if isinstance(values, list):
+        for raw in values:
+            if text := _text(raw, 240):
+                unique.setdefault(text.casefold(), text)
+                if len(unique) == 20:
+                    break
+    if not unique and (fallback := _text(record.get("type"), 240)):
+        return [fallback]
+    return list(unique.values())
+
+
+def _hours(raw) -> HoursValue | None:
+    if raw is None:
+        return None
+    try:
+        value = _HOURS.validate_python(raw)
+    except ValidationError:
+        return None
+    days = value if isinstance(value, list) else [value]
+    return value if all(_text(t, 500) for day in days for t in day.values()) else None
+
+
 def _listing(record: dict, rank: int, center: GridCenter, point: GridPosition) -> GridListing:
     name = _text(record.get("title") or record.get("name"))
     if not name:
@@ -76,7 +107,9 @@ def _listing(record: dict, rank: int, center: GridCenter, point: GridPosition) -
     rating, count = record.get("rating"), record.get("reviews")
     return GridListing(
         **google_ids(record).model_dump(), rank=rank, name=name, coordinates=location,
-        category=_text(record.get("type")),
+        category=_text(record.get("type")), categories=_categories(record),
+        operating_hours=_hours(record.get("operating_hours")),
+        address_state="shown" if _text(record.get("address"), 500) else "not_shown",
         rating=rating if type(rating) in (int, float) and 0 <= rating <= 5 else None,
         review_count=count if type(count) is int and 0 <= count < 10**12 else None,
         website=_website(record.get("website")), locality=locality,

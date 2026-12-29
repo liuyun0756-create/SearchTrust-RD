@@ -5,13 +5,17 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AwareDatetime, Field, model_serializer, model_validator
 
 from app.jobs_v22.digest import request_digest
 from app.local_rank_grid.config import CONFIG, Country
 from app.local_rank_grid.contracts import GridBusiness, GridReference
 from app.local_rank_grid.identity import Coordinates, GoogleIds
 from app.report_v22.models import StrictModel
+from app.report_v22.public_gbp_models import Category, HoursValue
+
+
+OBSERVATION_FIELDS = frozenset({"categories", "operating_hours", "address_state"})
 
 
 Failure = Literal[
@@ -55,6 +59,26 @@ class GridListing(GoogleIds):
     website: str | None
     distance_to_point_km: float | None
     locality: Literal["local", "remote", "unknown"]
+    # category remains the original ranking signal; the full set is evidence only.
+    categories: list[Category] = Field(default_factory=list, max_length=20)
+    operating_hours: HoursValue | None = None
+    address_state: Literal["shown", "not_shown"] | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_bytes(self, handler):
+        row = handler(self)
+        if self.model_fields_set.isdisjoint(OBSERVATION_FIELDS):
+            for key in OBSERVATION_FIELDS:
+                row.pop(key, None)
+        return row
+
+    @model_validator(mode="after")
+    def validate_observations(self):
+        if len({value.casefold() for value in self.categories}) != len(self.categories):
+            raise ValueError("duplicate grid categories")
+        if not self.model_fields_set.isdisjoint(OBSERVATION_FIELDS) and self.address_state is None:
+            raise ValueError("missing grid address visibility")
+        return self
 
 
 class GridPoint(GridPosition):
@@ -101,7 +125,7 @@ class GridBusinessResult(GridBusiness):
 
 
 class LocalRankGridSnapshot(GridReference):
-    schema_version: Literal["local_rank_grid_snapshot_v1"] = "local_rank_grid_snapshot_v1"
+    schema_version: Literal["local_rank_grid_snapshot_v1", "local_rank_grid_snapshot_v2"] = "local_rank_grid_snapshot_v2"
     config_version: str = CONFIG.schema_version
     case_id: UUID
     input_digest: str
@@ -116,6 +140,10 @@ class LocalRankGridSnapshot(GridReference):
 
     @model_validator(mode="after")
     def consistent(self):
+        legacy = self.schema_version == "local_rank_grid_snapshot_v1"
+        if any((row.address_state is None) != legacy
+               for line in self.businesses for point in line.points for row in point.listings):
+            raise ValueError("grid listing version mismatch")
         if (self.config_version != CONFIG.schema_version
                 or self.distance_check_eligible != (self.center.center_source == "business")
                 or self.completed_at < self.started_at

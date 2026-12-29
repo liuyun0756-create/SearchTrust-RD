@@ -96,13 +96,13 @@ class _Score:
         return Rival(competitor_id=selected.get(self.cid), name=self.name, ahead_points=len(self.ranks),
                      first_place_points=self.ranks.count(1), review_count=self.review_count)
 
-    def candidate(self, query_count: int) -> CompetitorCandidate:
+    def candidate(self, query_count: int, customer_name: str) -> CompetitorCandidate:
         return CompetitorCandidate(
             competitor_id=_competitor_id("cid:" + self.cid), business_name=self.name[:240],
             website_url=canonical_competitor_url(f"https://{self.domain}"),
             public_gbp_url=f"https://www.google.com/maps?cid={self.cid}",
             query_appearance_count=query_count, best_position=min(self.ranks), confidence="high",
-            relevance_reason=(f"Ahead of you at {len(self.ranks)} of {self.business.qualified_points} "
+            relevance_reason=(f"Ahead of {customer_name} at {len(self.ranks)} of {self.business.qualified_points} "
                               f'checked points for "{self.business.query}"'),
         )
 
@@ -178,14 +178,19 @@ def _choose(line, excluded, reviews, own):
     return _Choice(line, pool[0], closer, None, None if closer else "no_eligible_closer_target")
 
 
-def select_rivals(grid: LocalRankGridSnapshot, market, request):
-    """Two main slots, then closer targets by score, then the existing single-point panel."""
-    business = request.business_identity
+def choose_lines(grid: LocalRankGridSnapshot, market, business):
+    """Share the exact ranked identities, including rivals outside the research panel."""
     excluded, reviews, own = _identity_index(grid, market, business)
     order = {key: i for i, key in enumerate(_SIGNALS)}
     lines = sorted(grid.businesses, key=lambda b: (order.get(b.business_line_id.casefold(), len(order)),
                                                    b.business_line_id.casefold()))
-    choices = [_choose(line, excluded, reviews, own) for line in lines]
+    return [_choose(line, excluded, reviews, own) for line in lines], excluded
+
+
+def select_rivals(grid: LocalRankGridSnapshot, market, request):
+    """Two main slots, then closer targets by score, then the existing single-point panel."""
+    business = request.business_identity
+    choices, excluded = choose_lines(grid, market, business)
     mains = [choice.main for choice in choices if choice.main]
     closer = [choice.closer for choice in choices if choice.closer]
     # Never re-introduce a website-less or blocked grid rival as a panel website.
@@ -205,7 +210,8 @@ def select_rivals(grid: LocalRankGridSnapshot, market, request):
             winners.sort(key=mains.index)
         leads.extend(winners)
     selected = {s.cid: _competitor_id("cid:" + s.cid) for s in leads[:3]}
-    candidates = [s.candidate(sum(item.cid == s.cid for item in mains + closer)) for s in leads]
+    candidates = [s.candidate(sum(item.cid == s.cid for item in mains + closer), business.business_name)
+                  for s in leads]
     sources = [PanelEntry(competitor_id=c.competitor_id, source="grid") for c in candidates]
 
     records = market_candidate_records(market, business=business, primary_service=request.primary_service,

@@ -40,7 +40,7 @@ def database(monkeypatch):
         db.close()
 
 
-def seed_private_sources(db, user, case):
+def seed_private_sources(db, user, case, snapshots=()):
     """Two valid local source bindings, with dummy ciphertext; no provider IO."""
     def execute(sql, *params):
         db.command(dict(op="query", sql=sql, parameters=params))
@@ -56,18 +56,25 @@ def seed_private_sources(db, user, case):
     refs = {}
     for kind in ("gsc", "ga4"):
         binding, resource, snapshot_id = str(uuid4()), kind + "-resource", str(uuid4())
+        sample = next((s for s in snapshots if s.source_type == kind), None)
+        if sample:
+            resource = sample.external_resource_id
         execute("""insert into case_source_bindings(id,case_id,connection_id,source_type,external_resource_id,
             external_resource_name,identity_match_status,health_status,confirmed_by_user_id,confirmed_at)
             values($1,$2,$3,$4,$5,'Offline resource','matched','healthy',$6,now())""",
             binding, case, connection, kind, resource, user)
         payload = dict(schema_version=kind + "_sync_v1", resource_id=resource, identity_match_status="matched",
                        health_status="healthy", completed_at=datetime.now(timezone.utc).isoformat())
+        if sample:
+            payload = sample.normalized_payload
         execute("""insert into data_snapshots(id,case_id,binding_id,source_type,schema_version,fetched_at,
             expires_at,sync_trigger,health_status,normalized_payload,payload_checksum,coverage_start,coverage_end,
-            provider_request_context) values($1,$2,$3,$4,$5,now(),now()+interval '1 hour','report_generation',
-            'healthy',$6,$7,current_date,current_date,$8)""", snapshot_id, case, binding, kind, payload["schema_version"],
+            provider_request_context,health_reasons) values($1,$2,$3,$4,$5,now(),now()+interval '1 hour','report_generation',
+            'healthy',$6,$7,coalesce($9::date,current_date),coalesce($10::date,current_date),$8,$11)""", snapshot_id, case, binding, kind, payload["schema_version"],
             canonical_json_bytes(payload).decode(), verified_request_digest(payload),
-            canonical_json_bytes(dict(external_resource_id=resource)).decode())
+            canonical_json_bytes(dict(external_resource_id=resource)).decode(),
+            str(sample.coverage_start) if sample else None, str(sample.coverage_end) if sample else None,
+            canonical_json_bytes(sample.health_reasons if sample else []).decode())
         refs[f"p_{kind}_snapshot_id"] = snapshot_id
     return refs
 
@@ -76,8 +83,10 @@ def seed_private_sources(db, user, case):
 @pytest.mark.parametrize("anyio_backend", ["asyncio"])
 @pytest.mark.parametrize("flow", ["acquisition", "first_service"])
 async def test_saved_grid_alternate_reaches_analysis(database, flow):
-    db = database
-    run = Harness(replay, lines=LINES)
+    await saved_grid_intake(database, flow, Harness(replay, lines=LINES))
+
+
+async def saved_grid_intake(db, flow, run, *, comparison=False, snapshots=()):
     req = run.request
     body = req.model_dump(mode="json")
     assert body["local_rank_grid"] == LINES
@@ -88,8 +97,11 @@ async def test_saved_grid_alternate_reaches_analysis(database, flow):
     db.command(dict(op="init", seed=dict(owner=str(owner), caseId=case, identity=body["business_identity"],
         service=req.primary_service, market=body["target_market"])))
     db.command(dict(op="grid_change"))  # unchanged #47 SQL on top of the complete frontend migrations
+    if comparison:
+        db.command(dict(op="comparison_change"))
+    token = uuid4()
     if flow == "first_service":
-        refs = seed_private_sources(db, str(owner), case)
+        refs = seed_private_sources(db, str(owner), case, snapshots)
         # The browser never sets the worker's device, language or supplement defaults.
         for key in ("search_device", "search_language", "supplemental_website_urls"):
             body.pop(key)
@@ -144,7 +156,7 @@ async def test_saved_grid_alternate_reaches_analysis(database, flow):
         assert status.job_id == job and status.status == "queued"
         queue.enqueue.assert_awaited_once_with(job, 1)
         claim = await db.post("claim_v22_acquisition_preparation", dict(p_job_id=str(job), p_run_generation=1,
-            p_lease_token=str(uuid4()), p_max_attempts=3))
+            p_lease_token=str(token), p_max_attempts=3))
         assert claim["outcome"] == "claimed"
         envelope = db.command(dict(op="inspect"))["preparations"][0]["request"]
         confirmed = envelope["analyze_request"]
@@ -175,8 +187,16 @@ async def test_saved_grid_alternate_reaches_analysis(database, flow):
         assert receipt.job_id == workflow
         assert await verifier.verify(discovery_id=JOB_ID, request=replayed.collection_request, now=now) == link
         confirmed = envelope["collection_request"]
+        job = workflow
+        if comparison:
+            claim = await db.post("claim_v22_first_service_preparation", dict(p_job_id=str(job), p_run_generation=1,
+                p_lease_token=str(token), p_max_attempts=3))
+            assert claim["outcome"] == "claimed"
 
     assert confirmed["local_rank_grid"] == LINES
     assert confirmed["competitors"] == request.model_dump(mode="json")["competitors"]
     assert envelope["competitor_discovery"]["candidate_digest"] == found.candidate_digest
     assert envelope["competitor_discovery"]["local_rank_grid_snapshot"] == found.local_rank_grid_snapshot.model_dump(mode="json")
+    if comparison:
+        return SimpleNamespace(owner=owner, job=job, request=request, token=token, verifier=verifier,
+                               found=found, envelope=envelope, receipt=claim["preparation"])
