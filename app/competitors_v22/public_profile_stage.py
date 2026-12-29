@@ -38,6 +38,9 @@ from app.integrations.serpapi import (
     execute_serpapi_get,
 )
 from app.core.config import Settings
+from app.competitors_v22.map_panel import cid_of
+from app.local_rank_grid.identity import google_ids
+from app.report_common.google_business import google_maps_place_params
 
 
 class PublicProfileProvider(Protocol):
@@ -159,7 +162,6 @@ class CompetitorPublicProfileResult:
 
 def _matching_records(candidate: ConfirmedCompetitor, snapshot: SerpMarketSnapshot) -> list[SerpMarketResultRecord]:
     domain = normalize_domain(str(candidate.website_url))
-    from app.competitors_v22.map_panel import cid_of
     cid = cid_of(candidate.public_gbp_url)
     matches = [record for run in snapshot.query_runs for record in run.results if record.normalized_domain == domain]
     if cid:
@@ -205,7 +207,9 @@ class CheckpointedPublicProfileStage:
         key = f"competitor-public:{request_digest(params)[7:]}"
         existing = await checkpoints.get(job_id, key)
         if existing is not None:
-            if not isinstance(existing, dict) or sanitize_public_profile_payload(existing, params["engine"]) != existing:
+            if not isinstance(existing, dict) or sanitize_public_profile_payload(
+                existing, params["engine"], include_data_cid="data_cid" in params,
+            ) != existing:
                 raise ValueError("public profile checkpoint is invalid")
             if cost_ledger is not None:
                 await cost_ledger.record_checkpoint_hit()
@@ -239,7 +243,10 @@ class CheckpointedPublicProfileStage:
         )
         if not isinstance(payload, dict):
             raise ValueError("public profile provider returned an invalid payload")
-        payload = sanitize_public_profile_payload(normalize_collection_json(payload, source="competitor", job_id=job_id), params["engine"])
+        payload = sanitize_public_profile_payload(
+            normalize_collection_json(payload, source="competitor", job_id=job_id),
+            params["engine"], include_data_cid="data_cid" in params,
+        )
         await checkpoints.save(job_id, key, payload)
         persisted = await checkpoints.get(job_id, key)
         return persisted if isinstance(persisted, dict) else payload, False
@@ -254,10 +261,12 @@ class CheckpointedPublicProfileStage:
         checkpoints: JobCheckpoints,
         budget: SharedProviderAttemptBudget,
         cost_ledger: JobCostLedger | None = None,
+        grid_candidate: bool = False,
     ) -> CompetitorPublicProfileResult:
         records = _matching_records(competitor, market_snapshot)
         strong = next((item for item in records if item.provider_data_id or item.provider_place_id or item.provider_cid), None)
-        if strong is None:
+        cid = cid_of(competitor.public_gbp_url)
+        if strong is None and not (grid_candidate and cid):
             return CompetitorPublicProfileResult(
                 competitor.competitor_id, None, (), False, "unavailable", "unavailable", 0, 0, 0,
                 ("The competitor public place identity could not be traced.",),
@@ -269,7 +278,9 @@ class CheckpointedPublicProfileStage:
         try:
             if profile is None:
                 params = {"engine": "google_maps", "type": "place", "hl": language}
-                if strong.provider_place_id:
+                if grid_candidate and cid:
+                    params = google_maps_place_params(place_id=None, cid=cid, hl=language)
+                elif strong.provider_place_id:
                     params["place_id"] = strong.provider_place_id
                 else:
                     params["data"] = strong.provider_data_id or ""
@@ -284,15 +295,21 @@ class CheckpointedPublicProfileStage:
                 checkpoint_hits += int(hit)
                 detail_calls += int(not hit)
                 profile = normalize_place_profile(payload, collected_at=now, params=params)
-                from app.competitors_v22.map_panel import cid_of
-                cid = cid_of(competitor.public_gbp_url)
+                if profile and grid_candidate:
+                    # A provider can echo data_cid, the data ID, or both. A
+                    # contradiction vetoes the profile and all review requests.
+                    returned = google_ids(payload["place_results"])
+                    profile = profile.model_copy(update={
+                        "provider_cid": None if returned.conflicting_ids else returned.cid,
+                        "provider_data_id": returned.data_id,
+                    })
                 if profile and ((cid and profile.provider_cid != cid)
                         or (profile.website_url and normalize_domain(str(profile.website_url)) != normalize_domain(str(competitor.website_url)))):
                     return CompetitorPublicProfileResult(
                         competitor.competitor_id, None, (), False, "unavailable", "unavailable",
                         detail_calls, 0, checkpoint_hits, ("The public place identity conflicts with the confirmed website.",),
                     )
-            data_id = (profile.provider_data_id if profile else None) or strong.provider_data_id
+            data_id = (profile.provider_data_id if profile else None) or (strong.provider_data_id if strong else None)
             reviews: list[PublicReviewRecord] = []
             seen: set[str] = set()
             token: str | None = None

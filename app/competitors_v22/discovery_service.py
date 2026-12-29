@@ -22,7 +22,9 @@ from app.jobs_v22.cost_ledger import JobCostLedger
 from app.jobs_v22.digest import request_digest
 from app.core.config import settings
 from app.local_rank_grid.config import CONFIG as GRID_CONFIG
+from app.local_rank_grid.rivals import select_rivals
 from app.local_rank_grid.stage import GridStage
+from app.local_rank_grid.store import GridStore
 
 
 logger = logging.getLogger(__name__)
@@ -105,6 +107,9 @@ class CompetitorDiscoveryService:
                 snapshot=snapshot,
                 now=now,
             )
+        grid, observations = await self._collect_grid(
+            request, shared, checkpoints, cost_ledger, grid_deadline, progress,
+        )
         if progress is not None:
             await progress("ranking_candidates", 70, "Ranking competitor candidates.")
             if request.supplemental_website_urls:
@@ -152,42 +157,37 @@ class CompetitorDiscoveryService:
                         )
                     )
             supplemental_urls = validated_urls
-        ranking = rank_competitor_candidates(
-            shared.snapshot,
-            business=request.business_identity,
-            primary_service=request.primary_service,
-            target_market=request.target_market,
-            supplemental_website_urls=supplemental_urls,
-            industry=request.industry_v26 and supports_industry(request),
-        )
-        candidate_digest = request_digest(
-            {
-                "schema_version": "competitor_candidate_set_v1",
-                "input_digest": input_digest,
-                "supplemental_website_urls": supplemental_urls,
-                "ranking": ranking.model_dump(mode="json"),
-            }
-        )
+        ranking = None
+        if observations is not None:
+            try:
+                ranking, rivals = select_rivals(observations, shared.snapshot, request)
+                candidate_digest = rivals.candidate_digest(
+                    input_digest=input_digest, market_checksum=shared.snapshot_checksum,
+                    snapshot=observations.reference(), candidates=ranking.candidates, ready=ranking.ready_for_confirmation,
+                )
+                grid["local_rank_grid_rivals"] = rivals
+            except Exception as exc:
+                # Optional evidence must never strand a paid workflow.
+                logger.warning("Optional grid selection unavailable error=%s", type(exc).__name__)
+                ranking = None
+        if ranking is None:
+            ranking = rank_competitor_candidates(
+                shared.snapshot,
+                business=request.business_identity,
+                primary_service=request.primary_service,
+                target_market=request.target_market,
+                supplemental_website_urls=supplemental_urls,
+                industry=request.industry_v26 and supports_industry(request),
+            )
+            candidate_digest = request_digest(
+                {
+                    "schema_version": "competitor_candidate_set_v1",
+                    "input_digest": input_digest,
+                    "supplemental_website_urls": supplemental_urls,
+                    "ranking": ranking.model_dump(mode="json"),
+                }
+            )
         limitations = list(dict.fromkeys([*shared.snapshot.limitations, *ranking.limitations]))
-        grid = {}
-        if settings.V22_LOCAL_GRID_ENABLED:
-            if not request.local_rank_grid:
-                # Legacy clients reject any unknown discovery field, even a skip reason.
-                logger.info("Optional local grid skipped reason=no_business")
-            elif self.grid_stage is None:
-                grid = {"local_rank_grid_skip_reason": "unavailable"}
-            else:
-                try:
-                    if progress is not None:
-                        await progress("ranking_candidates", 85, "Collecting optional local search observations.")
-                    grid = await self.grid_stage.enrich(
-                        request=request, input_digest=input_digest, city=shared.snapshot.target_point,
-                        checkpoints=checkpoints, ledger=cost_ledger,
-                        deadline=min(grid_deadline or shared.expires_at, shared.expires_at),
-                    )
-                except Exception as exc:
-                    logger.warning("Optional local grid unavailable error=%s", type(exc).__name__)
-                    grid = {"local_rank_grid_skip_reason": "unavailable"}
         return CompetitorDiscoveryResult(
             **grid,
             discovery_id=discovery_job_id,
@@ -203,3 +203,36 @@ class CompetitorDiscoveryService:
             created_at=now,
             expires_at=shared.expires_at,
         )
+
+    async def _collect_grid(self, request, shared, checkpoints, ledger, deadline, progress):
+        if not settings.V22_LOCAL_GRID_ENABLED:
+            return {}, None
+        if not request.local_rank_grid:
+            logger.info("Optional local grid skipped reason=no_business")
+            return {}, None
+        if self.grid_stage is None:
+            return {"local_rank_grid_skip_reason": "unavailable"}, None
+        try:
+            if progress is not None:
+                await progress("collecting_market", 60, "Collecting optional local search observations.")
+            grid = await self.grid_stage.enrich(
+                request=request, input_digest=shared.input_digest, city=shared.snapshot.target_point,
+                checkpoints=checkpoints, ledger=ledger, deadline=min(deadline or shared.expires_at, shared.expires_at),
+            )
+            ref = grid.get("local_rank_grid_snapshot")
+            if not ref:
+                return grid, None
+            saved = await GridStore(self.market_store).get(
+                ref.snapshot_id, case_id=request.case_id, input_digest=shared.input_digest,
+            )
+            if (saved is None or saved.reference() != ref
+                    or [(b.business_line_id, b.query) for b in saved.businesses]
+                    != [(b.business_line_id, b.query) for b in request.local_rank_grid]):
+                raise ValueError("invalid grid selection input")
+            # Keep the audit reference, but a wholly failed grid cannot replace the old ranking.
+            if all(p.status == "failed" for line in saved.businesses for p in line.points):
+                return grid, None
+            return grid, saved
+        except Exception as exc:
+            logger.warning("Optional local grid unavailable error=%s", type(exc).__name__)
+            return {"local_rank_grid_skip_reason": "unavailable"}, None

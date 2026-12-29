@@ -199,6 +199,9 @@ class CompetitorDiscoveryStore:
                             "updated_at": now,
                             "completed_at": completed_at,
                             "result": result,
+                            "grid_selection_digest": (
+                                result.candidate_digest if result and result.local_rank_grid_rivals else None
+                            ),
                             "error": error,
                             "cost_counters": (
                                 current.cost_counters
