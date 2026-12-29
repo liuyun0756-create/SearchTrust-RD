@@ -106,7 +106,7 @@ def test_patriot_two_services_panel_and_alternates():
     assert plumbing.closer_target.competitor_id is None
     assert [c.source for c in rivals.alternates] == ["grid", "panel_order", "panel_order"]
     assert len(ranking.candidates) == 6 and "not the grid" in ranking.candidates[-1].relevance_reason
-    assert ranking.candidates[1].relevance_reason == 'Ahead of you at 9 of 9 checked points for "furnace repair"'
+    assert ranking.candidates[1].relevance_reason == 'Ahead of Example Plumbing at 9 of 9 checked points for "furnace repair"'
     # John Henry's leads three times (more firsts than Deal's), but only at three points.
     lead = [r for p in grid_line().points for r in p.listings
             if r.name.startswith("John Henry") and r.rank < (p.local_rank or 21)]
