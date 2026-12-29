@@ -18,6 +18,7 @@ from app.competitors_v22.normalization import canonical_competitor_url
 from app.competitors_v22.store import CompetitorDiscoveryStore
 from app.jobs_v22.errors import DeterministicJobError
 from app.report_v22.models import StrictModel
+from app.industry_profiles.catalog import supports_industry
 from app.jobs_v22.target_keywords import TargetKeywordBinding
 from app.local_rank_grid.contracts import GridReference
 
@@ -197,6 +198,8 @@ class RedisDiscoveryVerifier:
             shared = await self.market_store.get(input_digest=result.input_digest, now=now,
                 snapshot_id=result.market_snapshot_id)
         expected_digest = analysis_discovery_input_digest(request, market=shared.snapshot if shared else None)
+        if not result.grid_digest_valid():
+            raise DiscoverySelectionError("COMPETITOR_SELECTION_TAMPERED", "The discovery panel has changed.")
         if result.input_digest != expected_digest:
             raise DiscoverySelectionError(
                 "COMPETITOR_DISCOVERY_CONTEXT_MISMATCH",
@@ -220,6 +223,13 @@ class RedisDiscoveryVerifier:
                 "The competitor market snapshot is unavailable or no longer valid.",
             )
         validate_confirmed_competitors(request=request, candidates=result.candidates)
+        # A failed grid may still have an audit snapshot. It must not unlock
+        # smaller confirmations on the unchanged automatic industry panel.
+        if (result.local_rank_grid_snapshot and not result.local_rank_grid_rivals
+                and len(request.competitors) < 3 and supports_industry(request)):
+            original = await self.store.get_request(discovery_id)
+            if original is None or original.get("industry_v26"):
+                raise DiscoverySelectionError("COMPETITOR_SELECTION_INVALID", "Confirm the original three Google profiles.")
         return AnalysisDiscoveryLink(
             discovery_id=discovery_id,
             candidate_digest=result.candidate_digest,

@@ -72,6 +72,7 @@ class CheckpointedCompetitorCollectionStage:
         now = self.clock()
         if (
             discovery.expires_at <= now
+            or not discovery.grid_digest_valid()
             or discovery.case_id != request.case_id
             or discovery.input_digest != analysis_discovery_input_digest(request, market=shared_market.snapshot)
         ):
@@ -123,6 +124,10 @@ class CheckpointedCompetitorCollectionStage:
             budget = SharedProviderAttemptBudget(checkpoints, job_id)
             profiles: list[CompetitorPublicProfileResult] = []
             for competitor in request.competitors:
+                # Only a server-ranked, digest-bound grid candidate can use a CID
+                # absent from the 14z market. Never accept a browser source flag.
+                panel = discovery.local_rank_grid_rivals
+                grid_candidate = panel is not None and panel.is_grid_candidate(competitor.competitor_id)
                 profiles.append(
                     await self.profile_stage.collect_one(
                         job_id=job_id,
@@ -132,6 +137,7 @@ class CheckpointedCompetitorCollectionStage:
                         checkpoints=checkpoints,
                         budget=budget,
                         cost_ledger=cost_ledger,
+                        **({"grid_candidate": True} if grid_candidate else {}),
                     )
                 )
             profile_by_id = {item.competitor_id: item for item in profiles}

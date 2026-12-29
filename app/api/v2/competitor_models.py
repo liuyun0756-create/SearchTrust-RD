@@ -11,6 +11,7 @@ from pydantic import model_serializer, AwareDatetime, Field, HttpUrl, model_vali
 from app.api.v2.models import CompetitorCandidate, DataGap
 from app.competitors_v22.limits import COMPETITOR_MIN_COUNT
 from app.local_rank_grid.contracts import GridRequest, GridReference
+from app.local_rank_grid.rival_contracts import GridRivals
 from app.report_v22.models import BusinessIdentity, StrictModel, TargetMarket
 
 
@@ -86,6 +87,7 @@ class CompetitorDiscoveryResult(StrictModel):
     expires_at: AwareDatetime
 
     local_rank_grid_snapshot: GridReference | None = None
+    local_rank_grid_rivals: GridRivals | None = None
     local_rank_grid_skip_reason: Literal[
         "missing_customer_id", "insufficient_quota", "unsupported_country", "unavailable"
     ] | None = None
@@ -93,10 +95,19 @@ class CompetitorDiscoveryResult(StrictModel):
     @model_serializer(mode="wrap")
     def omit_unused_grid(self, handler):
         data = handler(self)
-        for key in ("local_rank_grid_snapshot", "local_rank_grid_skip_reason"):
+        for key in ("local_rank_grid_snapshot", "local_rank_grid_skip_reason", "local_rank_grid_rivals"):
             if data.get(key) is None:
                 data.pop(key, None)
         return data
+
+    def grid_digest_valid(self) -> bool:
+        rivals = self.local_rank_grid_rivals
+        if rivals is None:
+            return True  # Includes existing #47 snapshots.
+        return self.local_rank_grid_snapshot is not None and self.candidate_digest == rivals.candidate_digest(
+            input_digest=self.input_digest, market_checksum=self.market_snapshot_checksum,
+            snapshot=self.local_rank_grid_snapshot, candidates=self.candidates, ready=self.ready_for_confirmation,
+        )
 
     @model_validator(mode="after")
     def validate_discovery_result(self) -> "CompetitorDiscoveryResult":
@@ -109,6 +120,19 @@ class CompetitorDiscoveryResult(StrictModel):
             (urlsplit(str(candidate.website_url)).hostname or "").casefold().removeprefix("www.")
             for candidate in self.candidates
         ]
+        if self.local_rank_grid_rivals:
+            panel = self.local_rank_grid_rivals
+            if (len(panel.recommended) != min(3, len(ids))
+                    or len({b.business_line_id for b in panel.businesses}) != len(panel.businesses)
+                    or [entry.competitor_id for entry in panel.recommended + panel.alternates] != ids):
+                raise ValueError("grid panel does not match candidates")
+            recommended = {entry.competitor_id for entry in panel.recommended if entry.source == "grid"}
+            for line in panel.businesses:
+                for rival in (line.main_rival, line.closer_target):
+                    if rival and rival.competitor_id and rival.competitor_id not in recommended:
+                        raise ValueError("grid rival outside recommended panel")
+            if not self.grid_digest_valid():
+                raise ValueError("grid selection digest mismatch")
         if len(set(ids)) != len(ids):
             raise ValueError("candidate IDs must be unique")
         if len(set(domains)) != len(domains):

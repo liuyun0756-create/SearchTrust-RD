@@ -60,8 +60,18 @@ class CompetitorDiscoveryJobState(StrictModel):
     updated_at: AwareDatetime
     completed_at: AwareDatetime | None = None
     result: CompetitorDiscoveryResult | None = None
+    # #47 jobs can carry a snapshot without a panel. Pin #48 panels separately
+    # so dropping the entire optional projection cannot masquerade as an old job.
+    grid_selection_digest: str | None = Field(default=None, pattern=r"^sha256:[a-f0-9]{64}$")
     error: CompetitorDiscoveryError | None = None
     cost_counters: dict[str, int | float] = Field(default_factory=dict)
+
+    @model_serializer(mode="wrap")
+    def omit_legacy_grid_pin(self, handler):
+        data = handler(self)
+        if self.grid_selection_digest is None:
+            data.pop("grid_selection_digest", None)
+        return data
 
     @field_validator("cost_counters")
     @classmethod
@@ -70,6 +80,11 @@ class CompetitorDiscoveryJobState(StrictModel):
 
     @model_validator(mode="after")
     def validate_lifecycle(self) -> "CompetitorDiscoveryJobState":
+        if self.grid_selection_digest is not None and (
+            not self.result or self.result.local_rank_grid_rivals is None
+            or self.result.candidate_digest != self.grid_selection_digest
+        ):
+            raise ValueError("stored grid selection changed")
         if self.updated_at < self.created_at:
             raise ValueError("updated_at must not precede created_at")
         if self.completed_at is not None and self.completed_at < self.created_at:

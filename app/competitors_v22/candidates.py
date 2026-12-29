@@ -468,15 +468,15 @@ def _peer_service(group, service, queries, market):
                  if any(word in category.casefold() for word in line["signals"])), service)
 
 
-def rank_competitor_candidates(
+def market_candidate_records(
     snapshot: SerpMarketSnapshot,
     *,
     business: BusinessIdentity,
     primary_service: str,
     target_market: TargetMarket,
-    supplemental_website_urls: list[str] | None = None,
-    industry: bool = False,
-) -> CandidateRankingResult:
+    industry: bool,
+) -> list[CandidateAuditRecord]:
+    """Collect and screen 14z records once, before applying either panel policy."""
     observations = _observations(snapshot)
     if industry:
         observations = [o for o in observations if o.record.result_type in ("maps", "local_pack")
@@ -493,8 +493,20 @@ def rank_competitor_candidates(
         )
         for grouped in _groups(observations) if not industry or len({o.record.provider_cid for o in grouped.observations}) == 1
     ]
-    if not industry:
-        records = _suppress_shared_websites(records)
+    return records if industry else _suppress_shared_websites(records)
+
+
+def rank_competitor_candidates(
+    snapshot: SerpMarketSnapshot,
+    *,
+    business: BusinessIdentity,
+    primary_service: str,
+    target_market: TargetMarket,
+    supplemental_website_urls: list[str] | None = None,
+    industry: bool = False,
+) -> CandidateRankingResult:
+    records = market_candidate_records(snapshot, business=business, primary_service=primary_service,
+                                       target_market=target_market, industry=industry)
     eligible = sorted((record for record in records if record.disposition == "eligible"), key=_sort_key)
     selected = eligible[:COMPETITOR_DISCOVERY_CANDIDATE_LIMIT]
     if industry:

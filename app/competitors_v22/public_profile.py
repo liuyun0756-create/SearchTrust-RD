@@ -18,7 +18,7 @@ def request_record_id(params: dict[str, str]) -> str:
     return f"req_{request_digest(params)[7:31]}"
 
 
-def sanitize_public_profile_payload(payload: dict[str, Any], engine: str) -> dict[str, Any]:
+def sanitize_public_profile_payload(payload: dict[str, Any], engine: str, *, include_data_cid: bool = False) -> dict[str, Any]:
     """Discard contributor identity, photos, arbitrary links, and unknown provider fields."""
 
     if engine == "google_maps_reviews":
@@ -70,6 +70,8 @@ def sanitize_public_profile_payload(payload: dict[str, Any], engine: str) -> dic
     ):
         if (value := bounded_text(raw.get(key), limit)) is not None:
             clean_place[key] = value
+    if include_data_cid and (value := bounded_text(raw.get("data_cid"), 200)) is not None:
+        clean_place["data_cid"] = value
     for key in ("rating", "reviews", "reviews_count"):
         value = raw.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -117,6 +119,8 @@ def normalize_place_profile(
     rating_raw = raw.get("rating")
     rating = float(rating_raw) if isinstance(rating_raw, (int, float)) and not isinstance(rating_raw, bool) else None
     reviews_raw = raw.get("reviews") or raw.get("reviews_count")
+    if "data_cid" in params and raw.get("reviews") == 0:
+        reviews_raw = 0
     review_count = reviews_raw if isinstance(reviews_raw, int) and not isinstance(reviews_raw, bool) else None
     return PublicGbpProfile(
         business_name=name,

@@ -10,7 +10,7 @@ def cid_of(url):
     return cid if cid.isascii() and cid.isdigit() else None
 
 
-def panel_order(records, snapshot, business, service, market):
+def panel_order(records, snapshot, business, service, market, *, limit=3):
     customer = cid_of(business.public_gbp_url)
     branches = defaultdict(list)
     places = defaultdict(set)
@@ -71,4 +71,4 @@ def panel_order(records, snapshot, business, service, market):
         if host not in seen:
             selected.append(record)
             seen.add(host)
-    return selected[:3]
+    return selected[:limit]

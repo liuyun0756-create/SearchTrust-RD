@@ -148,7 +148,11 @@ class CapabilityAcquisitionPreparer:
         if industry:
             from app.competitors_v22.map_panel import cid_of
             cids = {cid_of(c.public_gbp_url) for c in envelope.analyze_request.competitors}
-            if None in cids or len(cids) != 3:
+            # A grid panel is explicitly editable (1–3). Keep the fixed legacy trio otherwise.
+            if link.local_rank_grid_snapshot is not None:
+                if None in cids or len(cids) != len(envelope.analyze_request.competitors):
+                    raise DeterministicJobError("COMPETITOR_SELECTION_INVALID", "Distinct Google profiles are required.")
+            elif None in cids or len(cids) != 3:
                 raise DeterministicJobError("COMPETITOR_SELECTION_INVALID", "Three separate Google profiles are required.")
         collected = await self.collector.collect_sources(job_id=job_id, request=envelope,
             submitted_at=receipt.created_at, checkpoints=checkpoints, cost_ledger=cost_ledger)

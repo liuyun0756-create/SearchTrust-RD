@@ -177,6 +177,7 @@ class ProspectV22Executor:
             getattr(state, "status", None) != "succeeded"
             or not isinstance(result, CompetitorDiscoveryResult)
             or result.discovery_id != link.discovery_id
+            or not result.grid_digest_valid()
             or result.candidate_digest != link.candidate_digest
             or result.market_snapshot_id != link.market_snapshot_id
             or result.market_snapshot_checksum != link.market_snapshot_checksum
