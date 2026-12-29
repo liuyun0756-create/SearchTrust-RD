@@ -178,14 +178,19 @@ def _choose(line, excluded, reviews, own):
     return _Choice(line, pool[0], closer, None, None if closer else "no_eligible_closer_target")
 
 
-def select_rivals(grid: LocalRankGridSnapshot, market, request):
-    """Two main slots, then closer targets by score, then the existing single-point panel."""
-    business = request.business_identity
+def choose_lines(grid: LocalRankGridSnapshot, market, business):
+    """Share the exact ranked identities, including rivals outside the research panel."""
     excluded, reviews, own = _identity_index(grid, market, business)
     order = {key: i for i, key in enumerate(_SIGNALS)}
     lines = sorted(grid.businesses, key=lambda b: (order.get(b.business_line_id.casefold(), len(order)),
                                                    b.business_line_id.casefold()))
-    choices = [_choose(line, excluded, reviews, own) for line in lines]
+    return [_choose(line, excluded, reviews, own) for line in lines], excluded
+
+
+def select_rivals(grid: LocalRankGridSnapshot, market, request):
+    """Two main slots, then closer targets by score, then the existing single-point panel."""
+    business = request.business_identity
+    choices, excluded = choose_lines(grid, market, business)
     mains = [choice.main for choice in choices if choice.main]
     closer = [choice.closer for choice in choices if choice.closer]
     # Never re-introduce a website-less or blocked grid rival as a panel website.

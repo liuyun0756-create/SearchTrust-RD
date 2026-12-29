@@ -1,0 +1,15 @@
+{
+  "hidden": [13, 14, 16, 18, 33, 38, 52, 56, 57, 59, 60, 74, 75, 77, 82, 93],
+  "hours_missing": [45, 48, 73, 79, 103],
+  "profiles": {
+    "3": [4.4, ["Plumber", "HVAC contractor"], "all_day"],
+    "16": [4.9, ["Plumber", "Service establishment"], "holiday"],
+    "30": [3.9, ["Plumber", "Bathroom remodeler", "Boiler supplier", "Heating contractor"], "all_day"],
+    "67": [4.9, ["HVAC contractor"], "all_day"],
+    "92": [4.4, ["Plumber"], "weekdays"]
+  },
+  "first_aliases": {
+    "P": [7, 7, 7, 12, 12, 16, 43, 43, 6],
+    "H": [106, 19, 19, 67, 67, 4, 83, 44, 44]
+  }
+}
