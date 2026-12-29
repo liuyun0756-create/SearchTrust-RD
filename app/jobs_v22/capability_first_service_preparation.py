@@ -132,7 +132,8 @@ class CapabilityFirstServicePreparer:
             raise self.repository.rpc.invalid()
         if link.local_rank_grid_snapshot is not None:
             await archive_grid(repository=self.repository, verifier=self.discovery_verifier, collected=collected,
-                               manifest=manifest, deadline=receipt.deadline_at, now=self.clock())
+                               manifest=manifest, deadline=receipt.deadline_at, now=self.clock(),
+                               public_input=value.public_input)
         return result
 
 

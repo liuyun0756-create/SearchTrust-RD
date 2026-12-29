@@ -83,6 +83,7 @@ async def test_first_prospect_uses_immutable_preflight_pin_through_store(monkeyp
             assert _sql_definitions(bridge) == previous
             bridge.command(dict(op="grid_change"))
             assert _sql_definitions(bridge) == migrated
+            bridge.command(dict(op="comparison_change"))
         save = dict(p_user_id=str(owner), p_case_id=str(case), p_request_id=str(uuid4()), p_evidence=evidence,
             p_reason="Verified branch using the saved website evidence", p_operating_mode=None, p_customers_can_visit=False)
         receipt = await bridge.post("save_v22_preflight_branch_confirmation", save)
@@ -193,8 +194,10 @@ async def _verify_private_grid(bridge, snapshot, frozen, report, previous):
         await bridge.post("archive_v22_local_rank_grid", {
             **rpc, "p_snapshot_canonical": rpc["p_snapshot_canonical"] + " "})
     assert bridge.command(dict(op="inspect"))["ledger"] == ledger
+    bridge.command(dict(op="comparison_change", rollback=True))
     bridge.command(dict(op="grid_change", rollback=True))
     assert _sql_definitions(bridge) == previous
     assert query("select count(*)::int as n from local_rank_grid_snapshots") == [{"n": 1}]
     bridge.command(dict(op="grid_change"))
+    bridge.command(dict(op="comparison_change"))
     assert await bridge.post("archive_v22_local_rank_grid", rpc) == private.input_checksum

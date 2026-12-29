@@ -185,3 +185,28 @@ async def test_complete_bounded_anonymous_snapshot_and_no_extra_lookups():
     assert sum(r.operating_hours is not None for r in listings) == 352
     assert len(run.sent) == grid.request_count == 18 and not run.lookups
     assert len(canonical_json_bytes(grid)) < 3_000_000
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_cross_point_place_id_needs_an_unambiguous_cid_bridge(conflict):
+    grid = make_grid("P")
+    choice, = chosen(grid)
+    rows = [r for p in choice.line.points for r in p.listings if r.cid == choice.closer.cid]
+    for row in rows:
+        row.place_id = "fixture-unique-place"
+    point = choice.line.points[1]
+    target = next(row for row in point.listings if row.cid == choice.closer.cid)
+    target.cid = None
+    if conflict:
+        point.listings[0].place_id = target.place_id
+    result = check_distance(grid, choice, public_address=True, address_sources=[grid_source(grid)])
+    assert result.points[1].closer_target.result == ("not_ahead" if conflict else "distance_can_explain")
+
+
+def test_no_persisted_rounded_distance_is_used_in_the_threshold():
+    grid = make_grid("P")
+    before = evaluate(grid)
+    for point in grid.businesses[0].points:
+        for row in point.listings:
+            row.distance_to_point_km = 0.0
+    assert evaluate(grid) == before

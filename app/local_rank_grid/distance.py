@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import Field
 
 from app.local_rank_grid.config import CONFIG
+from app.local_rank_grid.identity import grid_rival_ids
 from app.local_rank_grid.models import GridListing, LocalRankGridSnapshot
 from app.local_rank_grid.observation import distance_km
 from app.local_rank_grid.provenance import Source, grid_source
@@ -53,8 +54,7 @@ def distance_result(customer_km: float, rival_km: float) -> str:
 
 
 def _check(point, source, customer_km, ahead, rival=None) -> PointCheck:
-    match = next(((i, r) for i, r in ahead if rival is None or (
-        r.cid == rival.cid and not r.conflicting_ids)), None)
+    match = next(((i, r) for i, r in ahead if rival is None or rival.matches(r)), None)
     if not match:
         return PointCheck(result="not_ahead" if rival else "cannot_tell", source=source)
     index, row = match
@@ -93,6 +93,8 @@ def check_distance(grid: LocalRankGridSnapshot, choice, *, public_address: bool,
         return DistanceCheck(status="customer_address_hidden", sources=sources)
     if line.qualified_points < CONFIG.min_qualified:
         return DistanceCheck(status="insufficient_qualified_points", sources=sources)
+    main = grid_rival_ids(grid, choice.main.cid) if choice.main else None
+    closer = grid_rival_ids(grid, choice.closer.cid) if choice.closer else None
     points = []
     for index, point in enumerate(line.points):
         if not point.qualified or point.local_rank == 1:
@@ -111,8 +113,8 @@ def check_distance(grid: LocalRankGridSnapshot, choice, *, public_address: bool,
         points.append(LostPoint(
             direction=point.direction, customer_km=round(km, 1), source=ref,
             first=_check(point, ref, km, ahead),
-            main_rival=_check(point, ref, km, ahead, choice.main) if choice.main else None,
-            closer_target=_check(point, ref, km, ahead, choice.closer) if choice.closer else None,
+            main_rival=_check(point, ref, km, ahead, main) if main else None,
+            closer_target=_check(point, ref, km, ahead, closer) if closer else None,
         ))
     return DistanceCheck(
         status="checked", sources=sources, points=points,

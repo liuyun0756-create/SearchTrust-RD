@@ -71,6 +71,20 @@ def google_ids(record: dict) -> GoogleIds:
     )
 
 
+def grid_rival_ids(grid, cid: str) -> GoogleIds:
+    """A selected CID can use a place-only observation only via a unique saved crosswalk."""
+    rows = [row for line in grid.businesses for point in line.points for row in point.listings
+            if point.status != "failed" and not row.conflicting_ids]
+    aliases = {}
+    for key in ("data_id", "place_id"):
+        values = {value for row in rows if row.cid == cid and (value := getattr(row, key))}
+        if len(values) == 1:
+            value = values.pop()
+            if not any(row.cid and row.cid != cid and getattr(row, key) == value for row in rows):
+                aliases[key] = value
+    return GoogleIds(cid=cid, **aliases)
+
+
 def confirmed_ids(url) -> GoogleIds:
     if not url:
         return GoogleIds()

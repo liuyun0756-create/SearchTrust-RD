@@ -11,7 +11,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from app.core.config import settings
-from app.jobs_v22.digest import canonical_json_bytes, verified_canonical_json_bytes, verified_request_digest
+from app.jobs_v22.digest import canonical_json_bytes, request_digest, verified_canonical_json_bytes, verified_request_digest
 from app.local_rank_grid.contracts import GridReference
 from app.local_rank_grid.store import GridStore
 from app.report_v22.capability import AnalysisInputManifest
@@ -52,7 +52,23 @@ class AnalysisInputManifestV16(StrictModel):
         return cls.model_validate_json(canonical_json_bytes(body))
 
 
-async def archive_grid(*, repository, verifier, collected, manifest, deadline: datetime, now: datetime) -> None:
+async def _archive_comparison(repository, bound, grid, discovery, public_input):
+    from app.local_rank_grid.comparison import comparison_for_archive
+
+    comparison = comparison_for_archive(grid, discovery, bound.report_manifest, public_input)
+    if comparison is None:
+        return
+    receipt = await repository.rpc.post("archive_v22_local_grid_comparison", {
+        "p_manifest_id": str(bound.report_manifest.id),
+        "p_manifest_checksum": bound.input_checksum,
+        "p_comparison_canonical": canonical_json_bytes(comparison).decode(),
+    })
+    if receipt != request_digest(comparison):
+        raise ValueError("unbound comparison receipt")
+
+
+async def archive_grid(*, repository, verifier, collected, manifest, deadline: datetime, now: datetime,
+                       public_input=None) -> None:
     """Pin the private snapshot after the existing report input transaction has succeeded.
 
     No new dispatch, fee, refund or retry path. Missing/expired optional evidence
@@ -79,5 +95,11 @@ async def archive_grid(*, repository, verifier, collected, manifest, deadline: d
             })
             if saved != bound.input_checksum:
                 raise ValueError("unbound grid receipt")
+            # A separate write after both existing commits, within the original time budget.
+            if public_input is not None and collected.discovery.local_rank_grid_rivals is not None:
+                try:
+                    await _archive_comparison(repository, bound, grid, collected.discovery, public_input)
+                except Exception:
+                    logger.warning("Optional local grid comparison unavailable")
     except Exception:
         logger.warning("Optional local grid archive unavailable")

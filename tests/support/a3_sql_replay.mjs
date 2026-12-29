@@ -37,10 +37,12 @@ for await (const line of createInterface({input: process.stdin})) {
         : await database();
       await seed(db, request.seed);
       result = true;
-    } else if (op === 'grid_change') {
+    } else if (op === 'grid_change' || op === 'comparison_change') {
+      const file = op === 'grid_change' ? '20261229010000_local_rank_grid.sql' :
+        '20261229020000_local_grid_comparison.sql';
       const dir = request.rollback ? 'rollbacks' : 'migrations';
       await db.exec(await readFile(new URL(
-        `../../supabase/${dir}/20261229010000_local_rank_grid.sql`, import.meta.url), 'utf8'));
+        `../../supabase/${dir}/${file}`, import.meta.url), 'utf8'));
       result = true;
     } else if (op === 'rpc') {
       result = await rpc(db, request.name, request.body);
