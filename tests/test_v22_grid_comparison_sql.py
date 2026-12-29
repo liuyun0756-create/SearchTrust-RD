@@ -115,6 +115,8 @@ async def freeze(db, flow):
     build = build_public_capability_report if flow == "acquisition" else build_service_capability_report
     report = build(frozen.manifest, frozen.request)
     assert "local_grid_comparison" not in report.model_dump_json()
+    for value in (dispatch, frozen.request, report):
+        assert b"local_grid_actions" not in canonical_json_bytes(value)
     assert report.input_manifest == frozen.manifest
     return frozen, state
 
@@ -143,7 +145,7 @@ async def test_private_comparison_lifecycle(database, flow):
     assert right.closer_target.replies.rival.status == "not_collected"
     assert left.distance_check.first.cannot_explain == right.distance_check.first.cannot_explain == 4
     assert [name for name, _ in db.calls if name.startswith(("freeze_", "archive_"))] == [
-        f"freeze_v22_{flow}_preparation", "archive_v22_local_rank_grid", ARCHIVE]
+        f"freeze_v22_{flow}_preparation", "archive_v22_local_rank_grid", ARCHIVE, "archive_v22_local_grid_actions"]
 
     before = db.command(dict(op="inspect"))
     assert await db.post(ARCHIVE, rpc) == row["comparison_checksum"]
@@ -165,6 +167,7 @@ async def test_private_comparison_lifecycle(database, flow):
     await changed(lambda c: c["businesses"][0]["main_rival"].update(name="different"), "IMMUTABLE_CONFLICT")
     assert_private(db)
     predecessor, = [body for name, body in db.calls if name == "archive_v22_local_rank_grid"]
+    db.command(dict(op="actions_change", rollback=True))
     db.command(dict(op="comparison_change", rollback=True))
     assert query(db, "select comparison_checksum from local_grid_comparisons") == [
         dict(comparison_checksum=row["comparison_checksum"])]
@@ -174,6 +177,7 @@ async def test_private_comparison_lifecycle(database, flow):
     with pytest.raises(SqlError, match="LOCAL_GRID_BINDING_INVALID"):
         await db.post("archive_v22_local_rank_grid", predecessor)
     db.command(dict(op="comparison_change"))
+    db.command(dict(op="actions_change"))
     assert_private(db)
     assert await db.post("archive_v22_local_rank_grid", predecessor) == rpc["p_manifest_checksum"]
     assert await db.post(ARCHIVE, rpc) == row["comparison_checksum"]
@@ -211,6 +215,8 @@ async def test_comparison_write_failure_does_not_affect_dispatch_or_ledger(datab
     assert "sensitive test payload" not in caplog.text
     assert query(database, "select count(*)::int as n from local_rank_grid_manifests") == [dict(n=1)]
     assert query(database, "select count(*)::int as n from local_grid_comparisons") == [dict(n=0)]
+    assert not any(name == "archive_v22_local_grid_actions" for name, _ in database.calls)
+    database.command(dict(op="actions_change", rollback=True))
     database.command(dict(op="comparison_change", rollback=True))
     assert query(database, "select to_regclass('local_grid_comparisons') is null as gone") == [dict(gone=True)]
 
@@ -239,11 +245,13 @@ async def test_v1_grid_and_its_checksum_survive_upgrade_and_clean_rollback(datab
     db = database
     _, state = await freeze(db, "acquisition")
     rpc, = [body for name, body in db.calls if name == "archive_v22_local_rank_grid"]
+    db.command(dict(op="actions_change", rollback=True))
     db.command(dict(op="comparison_change", rollback=True))
     assert query(db, """select convalidated as validated from pg_constraint
         where conname='local_rank_grid_snapshots_payload_check'""") == [dict(validated=True)]
     receipt = await db.post("archive_v22_local_rank_grid", rpc)
     db.command(dict(op="comparison_change"))
+    db.command(dict(op="actions_change"))
     assert await db.post("archive_v22_local_rank_grid", rpc) == receipt
     row, = query(db, "select payload from local_rank_grid_snapshots")
     restored = LocalRankGridSnapshot.model_validate_json(canonical_json_bytes(row["payload"]))

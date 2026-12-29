@@ -52,6 +52,25 @@ class AnalysisInputManifestV16(StrictModel):
         return cls.model_validate_json(canonical_json_bytes(body))
 
 
+async def _archive_actions(repository, bound, grid, comparison, receipt, public_input):
+    from app.local_rank_grid.actions import build_local_grid_actions
+
+    # Parsing saved site declarations must not block the worker event loop.
+    actions = await asyncio.to_thread(
+        build_local_grid_actions, grid, comparison, comparison_checksum=receipt,
+        manifest=bound.report_manifest, public_input=public_input,
+    )
+    if actions is None:
+        return
+    saved = await repository.rpc.post("archive_v22_local_grid_actions", {
+        "p_manifest_id": str(bound.report_manifest.id),
+        "p_manifest_checksum": bound.input_checksum,
+        "p_actions_canonical": canonical_json_bytes(actions).decode(),
+    })
+    if saved != request_digest(actions):
+        raise ValueError("unbound action receipt")
+
+
 async def _archive_comparison(repository, bound, grid, discovery, public_input):
     from app.local_rank_grid.comparison import comparison_for_archive
 
@@ -65,6 +84,11 @@ async def _archive_comparison(repository, bound, grid, discovery, public_input):
     })
     if receipt != request_digest(comparison):
         raise ValueError("unbound comparison receipt")
+    # Keep the comparison committed even if the optional next write fails.
+    try:
+        await _archive_actions(repository, bound, grid, comparison, receipt, public_input)
+    except Exception:
+        logger.warning("Optional local grid actions unavailable")
 
 
 async def archive_grid(*, repository, verifier, collected, manifest, deadline: datetime, now: datetime,
