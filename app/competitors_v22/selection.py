@@ -10,6 +10,7 @@ from pydantic import Field, model_serializer, model_validator
 
 from app.api.v2.competitor_models import CompetitorDiscoveryRequest
 from app.api.v2.models import AnalyzeRequest
+from app.collectors.serp_market_models import SerpMarketSnapshot
 from app.competitors_v22.discovery_service import competitor_discovery_input_digest
 from app.competitors_v22.limits import COMPETITOR_MIN_COUNT
 from app.competitors_v22.market_store import SharedMarketSnapshotStore
@@ -18,6 +19,7 @@ from app.competitors_v22.store import CompetitorDiscoveryStore
 from app.jobs_v22.errors import DeterministicJobError
 from app.report_v22.models import StrictModel
 from app.jobs_v22.target_keywords import TargetKeywordBinding
+from app.local_rank_grid.contracts import GridReference
 
 
 class AnalysisDiscoveryLink(StrictModel):
@@ -25,6 +27,14 @@ class AnalysisDiscoveryLink(StrictModel):
     candidate_digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
     market_snapshot_id: UUID
     market_snapshot_checksum: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    local_rank_grid_snapshot: GridReference | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_unused_grid(self, handler):
+        data = handler(self)
+        if self.local_rank_grid_snapshot is None:
+            data.pop("local_rank_grid_snapshot", None)
+        return data
 
 
 class AnalysisRequestEnvelope(StrictModel):
@@ -65,7 +75,10 @@ class DiscoveryVerifier(Protocol):
     ) -> AnalysisDiscoveryLink: ...
 
 
-def analysis_discovery_input_digest(request: AnalyzeRequest) -> str:
+def analysis_discovery_input_digest(request: AnalyzeRequest, *, market: SerpMarketSnapshot | None = None) -> str:
+    # The market snapshot (not a caller override) preserves the original hl and
+    # legacy search context. Neither value adds a device to a grid observation.
+    context = market if request.local_rank_grid else None
     discovery_request = CompetitorDiscoveryRequest(
         case_id=request.case_id,
         industry_v26=len(request.queries) > 5,
@@ -73,9 +86,10 @@ def analysis_discovery_input_digest(request: AnalyzeRequest) -> str:
         primary_service=request.primary_service,
         target_market=request.target_market,
         queries=request.queries,
-        search_language="en",
-        search_device="mobile",
+        search_language=context.language if context else "en",
+        search_device=context.device if context else "mobile",
         supplemental_website_urls=[],
+        local_rank_grid=request.local_rank_grid,
     )
     return competitor_discovery_input_digest(discovery_request)
 
@@ -178,7 +192,11 @@ class RedisDiscoveryVerifier:
                 "COMPETITOR_DISCOVERY_CASE_MISMATCH",
                 "The competitor discovery belongs to a different case.",
             )
-        expected_digest = analysis_discovery_input_digest(request)
+        shared = None
+        if request.local_rank_grid:
+            shared = await self.market_store.get(input_digest=result.input_digest, now=now,
+                snapshot_id=result.market_snapshot_id)
+        expected_digest = analysis_discovery_input_digest(request, market=shared.snapshot if shared else None)
         if result.input_digest != expected_digest:
             raise DiscoverySelectionError(
                 "COMPETITOR_DISCOVERY_CONTEXT_MISMATCH",
@@ -189,8 +207,9 @@ class RedisDiscoveryVerifier:
                 "COMPETITOR_DISCOVERY_NOT_READY",
                 "The competitor discovery does not contain an eligible competitor.",
             )
-        shared = await self.market_store.get(input_digest=result.input_digest, now=now,
-            snapshot_id=result.market_snapshot_id)
+        if not request.local_rank_grid:
+            shared = await self.market_store.get(input_digest=result.input_digest, now=now,
+                snapshot_id=result.market_snapshot_id)
         if (
             shared is None
             or shared.snapshot_id != result.market_snapshot_id
@@ -206,4 +225,5 @@ class RedisDiscoveryVerifier:
             candidate_digest=result.candidate_digest,
             market_snapshot_id=result.market_snapshot_id,
             market_snapshot_checksum=result.market_snapshot_checksum,
+            local_rank_grid_snapshot=result.local_rank_grid_snapshot,
         )

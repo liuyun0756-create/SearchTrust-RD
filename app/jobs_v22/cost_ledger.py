@@ -15,6 +15,7 @@ from app.jobs_v22.cost_models import (
     CostLedgerState,
     CostOperation,
     CostOutcome,
+    MAX_LEDGER_CLAIMS,
     OPERATION_LIMITS,
     OPERATION_PROVIDER,
     PricingCatalog,
@@ -132,6 +133,7 @@ class JobCostLedger:
         *,
         claim_id: UUID | None = None,
         market_terms: int = 5,
+        require_new: bool = False,
     ) -> CostClaim:
         provider = OPERATION_PROVIDER[operation]
         limit = OPERATION_LIMITS[operation]
@@ -142,11 +144,11 @@ class JobCostLedger:
         def mutate(state: CostLedgerState, now: datetime):
             existing = next((item for item in state.claims if item.claim_id == requested_id), None)
             if existing is not None:
-                if existing.operation != operation:
+                if require_new or existing.operation != operation:
                     raise CostClaimConflict(CostClaimConflict.error_code)
                 return state, existing
             used = sum(item.operation == operation for item in state.claims)
-            if used >= limit:
+            if used >= limit or len(state.claims) >= MAX_LEDGER_CLAIMS:
                 denials = dict(state.local_denials)
                 denials[operation] = denials.get(operation, 0) + 1
                 updated = state.model_copy(

@@ -73,7 +73,7 @@ class CheckpointedCompetitorCollectionStage:
         if (
             discovery.expires_at <= now
             or discovery.case_id != request.case_id
-            or discovery.input_digest != analysis_discovery_input_digest(request)
+            or discovery.input_digest != analysis_discovery_input_digest(request, market=shared_market.snapshot)
         ):
             raise DeterministicJobError(
                 "V22_COMPETITOR_DISCOVERY_INVALID",

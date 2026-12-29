@@ -240,6 +240,36 @@ async def test_last_global_attempt_does_not_get_three_more_round_local_retries(h
 
 
 @pytest.mark.anyio
+async def test_saved_first_service_identity_without_preflight_gets_one_grid_place_lookup(harness, monkeypatch):
+    from app.core.config import settings
+    from app.local_rank_grid.stage import GridStage
+    from test_v22_local_rank_grid import CUSTOMER, Harness, LINES
+
+    monkeypatch.setattr(settings, "V22_LOCAL_GRID_ENABLED", True)
+    sql, ctx, coordinator, _ = harness
+    transport = Harness(lines=LINES[:1], allowance=10)
+    sql.request = transport.request.model_dump(mode="json")
+    grid = GridStage(transport.stage.settings, coordinator.market_store, provider=transport.stage.provider,
+                     clock=ctx["clock"], balance=transport.balance)
+    ctx["competitor_discovery_service"].grid_stage = grid
+    await reconcile_v22_first_service_discovery(ctx)
+    await run(harness)
+    result = (await coordinator.store.require_state(JOB_ID)).result
+    ref = result.local_rank_grid_snapshot
+    snap = await grid.store.get(ref.snapshot_id, case_id=CASE_ID, input_digest=result.input_digest)
+    assert sql.result["local_rank_grid_snapshot"] == ref.model_dump(mode="json")
+    assert snap.center.center_source == "business" and snap.center.lookup_attempts == 1
+    assert snap.center.latitude == CUSTOMER["gps_coordinates"]["latitude"] and snap.request_count == 10
+    assert "latitude" not in json.dumps(sql.result)
+
+    next_round(harness, supplements=["https://rival-1.example/"])
+    await reconcile_v22_first_service_discovery(ctx)
+    await run(harness)
+    assert sql.result["local_rank_grid_snapshot"] == ref.model_dump(mode="json")
+    assert len(transport.lookups) == 1 and len(transport.sent) == 9 and not sql.failures
+
+
+@pytest.mark.anyio
 async def test_real_discovery_is_dispatched_generated_and_recorded_once(harness):
     sql, ctx, coordinator, stage = harness
     await reconcile_v22_first_service_discovery(ctx)

@@ -27,7 +27,8 @@ from test_v22_capability_acquisition_preparation import inputs
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("anyio_backend", ["asyncio"])
-async def test_first_prospect_uses_immutable_preflight_pin_through_store(monkeypatch):
+@pytest.mark.parametrize("with_grid", [False, True])
+async def test_first_prospect_uses_immutable_preflight_pin_through_store(monkeypatch, with_grid):
     workspace = Path(os.environ.get("SEARCHTRUST_SQL_WORKSPACE", Path(__file__).resolve().parents[2] / "search-trust"))
     if not shutil.which("node") or not (workspace / "node_modules/@electric-sql/pglite").exists():
         pytest.skip("Real SQL replay requires Node, the frontend migration workspace, and PGlite.")
@@ -35,6 +36,7 @@ async def test_first_prospect_uses_immutable_preflight_pin_through_store(monkeyp
         pytest.skip("The matching frontend GBP branch migration is required.")
 
     monkeypatch.setattr(settings, "V22_TARGET_KEYWORDS_ENABLED", False)
+    monkeypatch.setattr(settings, "V22_LOCAL_GRID_ENABLED", with_grid)
     deny_network(monkeypatch)
     args, envelope, _ = inputs()
     req = envelope.analyze_request
@@ -55,6 +57,32 @@ async def test_first_prospect_uses_immutable_preflight_pin_through_store(monkeyp
         bridge.command(dict(op="init", seed=dict(owner=str(owner), caseId=str(case),
             identity=req.business_identity.model_dump(mode="json"), service=req.primary_service,
             market=req.target_market.model_dump(mode="json"))))
+        if with_grid:
+            from test_v22_local_rank_grid import Harness, LINES
+            from app.competitors_v22.selection import analysis_discovery_input_digest
+            from app.local_rank_grid.contracts import GridBusiness
+
+            grid = Harness(lines=LINES[:1])
+            req.local_rank_grid = [GridBusiness(**LINES[0])]
+            grid.request = grid.request.model_copy(update={"business_identity": req.business_identity,
+                "primary_service": req.primary_service, "queries": req.queries, "target_market": req.target_market})
+            snapshot = await grid.run(profile=False)
+            # The SQL case confirms CID 12345, not the Patriot fixture. Archive the
+            # charged mismatch and city fallback without changing the public report.
+            assert snapshot.center.lookup_attempts == 1 and snapshot.request_count == 10
+            assert snapshot.center.fallback_reason == "id_mismatch" and not snapshot.distance_check_eligible
+            assert snapshot.input_digest == analysis_discovery_input_digest(req)
+            found.local_rank_grid_snapshot = snapshot.reference()
+            args["collected"].discovery.local_rank_grid_snapshot = snapshot.reference()
+            args["collected"].discovery.input_digest = snapshot.input_digest
+            args["collected"].shared_market.input_digest = snapshot.input_digest
+            previous = _sql_definitions(bridge)
+            bridge.command(dict(op="grid_change"))
+            migrated = _sql_definitions(bridge)
+            bridge.command(dict(op="grid_change", rollback=True))
+            assert _sql_definitions(bridge) == previous
+            bridge.command(dict(op="grid_change"))
+            assert _sql_definitions(bridge) == migrated
         save = dict(p_user_id=str(owner), p_case_id=str(case), p_request_id=str(uuid4()), p_evidence=evidence,
             p_reason="Verified branch using the saved website evidence", p_operating_mode=None, p_customers_can_visit=False)
         receipt = await bridge.post("save_v22_preflight_branch_confirmation", save)
@@ -71,6 +99,8 @@ async def test_first_prospect_uses_immutable_preflight_pin_through_store(monkeyp
         reservation = await bridge.post("start_v22_prospect_discovery_with_branch", reserve)
         assert reservation["idempotent"] and reservation["credit_balance"] == 2
         verify = SimpleNamespace(verify=AsyncMock(return_value=found))
+        if with_grid:
+            verify.market_store = grid.market_store
         repo = SupabaseCapabilityInputRepository(url="https://unused.example",service_role_key="local-test",http_client=None)
         repo.rpc = bridge
         status = await submit_acquisition(repository=repo, verifier=verify, queue=SimpleNamespace(enqueue=AsyncMock()),
@@ -119,6 +149,52 @@ async def test_first_prospect_uses_immutable_preflight_pin_through_store(monkeyp
         persister.rpc = bridge
         completion = await persister.persist(user_id=owner,case_id=case,job_id=job,run_generation=1,manifest=frozen.manifest,report=report)
         assert completion.report_id == job and report.schema_version == "2.2.16"
+        if with_grid:
+            await _verify_private_grid(bridge, snapshot, frozen, report, previous)
     finally:
         await redis.aclose()
         bridge.close()
+
+
+def _sql_definitions(bridge):
+    return bridge.command(dict(op="query", sql="""
+        select md5(pg_get_functiondef(oid)) as body,proacl::text from pg_proc where proname in
+        ('reserve_v22_first_service_discovery_base','guard_v22_first_service_collection_discovery',
+         'begin_v22_first_service_collection') order by oid
+    """, parameters=[]))
+
+
+async def _verify_private_grid(bridge, snapshot, frozen, report, previous):
+    from app.local_rank_grid.manifest import AnalysisInputManifestV16
+    from app.local_rank_grid.models import LocalRankGridSnapshot
+    from app.jobs_v22.digest import canonical_json_bytes
+
+    def query(sql):
+        return bridge.command(dict(op="query", sql=sql, parameters=[]))
+
+    rows = query("""select m.payload as manifest,g.payload as grid from local_rank_grid_manifests m
+                    join local_rank_grid_snapshots g on g.id=m.snapshot_id""")
+    assert len(rows) == 1
+    private = AnalysisInputManifestV16.model_validate_json(canonical_json_bytes(rows[0]["manifest"]))
+    assert private.report_manifest == frozen.manifest == report.input_manifest
+    assert private.local_rank_grid_snapshot == snapshot.reference()
+    assert LocalRankGridSnapshot.model_validate_json(canonical_json_bytes(rows[0]["grid"])) == snapshot
+    assert "local_rank_grid" not in report.model_dump_json()
+    assert query("""select has_table_privilege('anon','local_rank_grid_snapshots','select') as anon,
+        has_table_privilege('authenticated','local_rank_grid_manifests','select') as customer,
+        has_table_privilege('service_role','local_rank_grid_snapshots','update') as write,
+        has_function_privilege('authenticated','archive_v22_local_rank_grid(text,text)','execute') as invoke""") == [
+            dict(anon=False, customer=False, write=False, invoke=False)]
+    ledger = bridge.command(dict(op="inspect"))["ledger"]
+    assert len(ledger) == 1
+    rpc, = [body for name, body in bridge.calls if name == "archive_v22_local_rank_grid"]
+    assert await bridge.post("archive_v22_local_rank_grid", rpc) == private.input_checksum
+    with pytest.raises(SqlError, match="LOCAL_GRID_BINDING_INVALID"):
+        await bridge.post("archive_v22_local_rank_grid", {
+            **rpc, "p_snapshot_canonical": rpc["p_snapshot_canonical"] + " "})
+    assert bridge.command(dict(op="inspect"))["ledger"] == ledger
+    bridge.command(dict(op="grid_change", rollback=True))
+    assert _sql_definitions(bridge) == previous
+    assert query("select count(*)::int as n from local_rank_grid_snapshots") == [{"n": 1}]
+    bridge.command(dict(op="grid_change"))
+    assert await bridge.post("archive_v22_local_rank_grid", rpc) == private.input_checksum

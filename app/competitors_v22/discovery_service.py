@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Protocol
 from uuid import UUID
@@ -18,6 +20,12 @@ from app.api.v2.models import DataGap
 from app.jobs_v22.checkpoints import JobCheckpoints
 from app.jobs_v22.cost_ledger import JobCostLedger
 from app.jobs_v22.digest import request_digest
+from app.core.config import settings
+from app.local_rank_grid.config import CONFIG as GRID_CONFIG
+from app.local_rank_grid.stage import GridStage
+
+
+logger = logging.getLogger(__name__)
 
 
 class MarketStage(Protocol):
@@ -41,15 +49,19 @@ def discovery_market_context(request: CompetitorDiscoveryRequest) -> SerpMarketC
 
 
 def competitor_discovery_input_digest(request: CompetitorDiscoveryRequest) -> str:
-    return request_digest(
-        {
-            "schema_version": "competitor_discovery_input_v1",
-            "case_id": str(request.case_id),
-            "business_identity": request.business_identity.model_dump(mode="json"),
-            "primary_service": request.primary_service,
-            "market_context": discovery_market_context(request).model_dump(mode="json"),
+    body = {
+        "schema_version": "competitor_discovery_input_v1",
+        "case_id": str(request.case_id),
+        "business_identity": request.business_identity.model_dump(mode="json"),
+        "primary_service": request.primary_service,
+        "market_context": discovery_market_context(request).model_dump(mode="json"),
+    }
+    if settings.V22_LOCAL_GRID_ENABLED and request.local_rank_grid:
+        body["local_rank_grid"] = {
+            "config": asdict(GRID_CONFIG),
+            "businesses": [line.model_dump(mode="json") for line in request.local_rank_grid],
         }
-    )
+    return request_digest(body)
 
 
 class CompetitorDiscoveryService:
@@ -59,11 +71,13 @@ class CompetitorDiscoveryService:
         market_stage: MarketStage,
         market_store: SharedMarketSnapshotStore,
         supplemental_validator: SupplementalHomepageValidator | None = None,
+        grid_stage: GridStage | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.market_stage = market_stage
         self.market_store = market_store
         self.supplemental_validator = supplemental_validator
+        self.grid_stage = grid_stage
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     async def discover(
@@ -74,6 +88,7 @@ class CompetitorDiscoveryService:
         checkpoints: JobCheckpoints,
         progress: Callable[[str, int, str], Awaitable[None]] | None = None,
         cost_ledger: JobCostLedger | None = None,
+        grid_deadline: datetime | None = None,
     ) -> CompetitorDiscoveryResult:
         now = self.clock()
         input_digest = competitor_discovery_input_digest(request)
@@ -154,7 +169,27 @@ class CompetitorDiscoveryService:
             }
         )
         limitations = list(dict.fromkeys([*shared.snapshot.limitations, *ranking.limitations]))
+        grid = {}
+        if settings.V22_LOCAL_GRID_ENABLED:
+            if not request.local_rank_grid:
+                # Legacy clients reject any unknown discovery field, even a skip reason.
+                logger.info("Optional local grid skipped reason=no_business")
+            elif self.grid_stage is None:
+                grid = {"local_rank_grid_skip_reason": "unavailable"}
+            else:
+                try:
+                    if progress is not None:
+                        await progress("ranking_candidates", 85, "Collecting optional local search observations.")
+                    grid = await self.grid_stage.enrich(
+                        request=request, input_digest=input_digest, city=shared.snapshot.target_point,
+                        checkpoints=checkpoints, ledger=cost_ledger,
+                        deadline=min(grid_deadline or shared.expires_at, shared.expires_at),
+                    )
+                except Exception as exc:
+                    logger.warning("Optional local grid unavailable error=%s", type(exc).__name__)
+                    grid = {"local_rank_grid_skip_reason": "unavailable"}
         return CompetitorDiscoveryResult(
+            **grid,
             discovery_id=discovery_job_id,
             case_id=request.case_id,
             input_digest=input_digest,

@@ -12,6 +12,7 @@ from app.jobs_v22.digest import canonical_json_bytes, verified_canonical_json_by
 from app.jobs_v22.errors import DeterministicJobError, TransientJobError
 from app.jobs_v22.first_service_collection_models import FirstServiceCollectionEnvelope
 from app.report_v22.capability import BusinessScope
+from app.local_rank_grid.manifest import archive_grid
 from app.report_v22.first_party_findings_models import TrustedFirstPartySnapshot
 from app.report_v22.models import StrictModel
 
@@ -129,6 +130,9 @@ class CapabilityFirstServicePreparer:
         if (result.request.capability_request.manifest_id != manifest.id
                 or result.request.capability_request.input_checksum != manifest.input_checksum):
             raise self.repository.rpc.invalid()
+        if link.local_rank_grid_snapshot is not None:
+            await archive_grid(repository=self.repository, verifier=self.discovery_verifier, collected=collected,
+                               manifest=manifest, deadline=receipt.deadline_at, now=self.clock())
         return result
 
 

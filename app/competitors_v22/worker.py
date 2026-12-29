@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import Any
 from uuid import UUID, uuid4
@@ -102,7 +102,12 @@ async def execute_v22_competitor_discovery(
                 "The persisted competitor discovery request is unavailable.",
             )
         request = CompetitorDiscoveryRequest.model_validate_json(canonical_json_bytes(raw_request))
+        options = {}
+        if settings.V22_LOCAL_GRID_ENABLED and request.local_rank_grid:
+            deadline = started + timedelta(seconds=settings.V22_JOB_TIMEOUT_SECONDS)
+            options["grid_deadline"] = min(deadline, ctx.get("discovery_deadline", deadline))
         result = await service.discover(
+            **options,
             discovery_job_id=discovery_job_id,
             request=request,
             checkpoints=checkpoints,

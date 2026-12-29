@@ -665,7 +665,9 @@ async def on_startup(ctx: dict[str, Any]) -> None:
     )
     ctx["provider_circuit_breaker"] = circuit_breaker
     ctx["competitor_discovery_store"] = discovery_store
+    from app.local_rank_grid.stage import GridStage
     ctx["competitor_discovery_service"] = CompetitorDiscoveryService(
+        grid_stage=GridStage(settings, market_store, breaker=circuit_breaker) if settings.V22_LOCAL_GRID_ENABLED else None,
         market_stage=build_serp_market_stage(settings, circuit_breaker=circuit_breaker),
         market_store=market_store,
         supplemental_validator=SupplementalHomepageValidator(

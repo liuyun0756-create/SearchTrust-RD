@@ -10,6 +10,7 @@ from pydantic import model_serializer, AwareDatetime, Field, HttpUrl, model_vali
 
 from app.api.v2.models import CompetitorCandidate, DataGap
 from app.competitors_v22.limits import COMPETITOR_MIN_COUNT
+from app.local_rank_grid.contracts import GridRequest, GridReference
 from app.report_v22.models import BusinessIdentity, StrictModel, TargetMarket
 
 
@@ -25,12 +26,12 @@ CompetitorDiscoveryStage = Literal[
 ]
 
 
-class CompetitorDiscoveryRequest(StrictModel):
+class CompetitorDiscoveryRequest(GridRequest):
     industry_v26: bool = False
 
     @model_serializer(mode="wrap")
-    def omit_legacy_flag(self, handler):
-        data = handler(self)
+    def omit_unset_grid(self, handler):
+        data = super().omit_unset_grid(handler)
         if not self.industry_v26:
             data.pop("industry_v26", None)
         return data
@@ -84,8 +85,23 @@ class CompetitorDiscoveryResult(StrictModel):
     created_at: AwareDatetime
     expires_at: AwareDatetime
 
+    local_rank_grid_snapshot: GridReference | None = None
+    local_rank_grid_skip_reason: Literal[
+        "missing_customer_id", "insufficient_quota", "unsupported_country", "unavailable"
+    ] | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_unused_grid(self, handler):
+        data = handler(self)
+        for key in ("local_rank_grid_snapshot", "local_rank_grid_skip_reason"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
     @model_validator(mode="after")
     def validate_discovery_result(self) -> "CompetitorDiscoveryResult":
+        if self.local_rank_grid_snapshot and self.local_rank_grid_skip_reason:
+            raise ValueError("grid snapshot cannot also be skipped")
         if self.expires_at <= self.created_at:
             raise ValueError("discovery expiry must follow creation")
         ids = [candidate.competitor_id for candidate in self.candidates]

@@ -106,6 +106,10 @@ class PreflightService:
             allow_site_link_fallback=user_gbp_url is None and selected_gbp_url is not None,
         )
         gbp_ms = round((time.monotonic() - gbp_started) * 1000)
+        if settings.V22_LOCAL_GRID_ENABLED:
+            from app.local_rank_grid.identity import remember_profiles
+            await remember_profiles(self.cache, gbp_result.candidates, site_url=normalized_site_url,
+                                    ttl_seconds=settings.V22_COMPETITOR_MARKET_TTL_SECONDS)
         candidates = build_candidates(
             request=request,
             normalized_site_url=normalized_site_url,

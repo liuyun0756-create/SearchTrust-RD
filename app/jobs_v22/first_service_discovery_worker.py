@@ -136,6 +136,7 @@ async def execute_v22_first_service_discovery(ctx, workflow_id_value, discovery_
                  "discovery_require_existing_cost_ledger": True,
                  "discovery_cost_ledger_job_id": work.cost_ledger_job_id,
                  "discovery_cost_ledger_created_at": work.cost_ledger_created_at,
+                 "discovery_deadline": work.deadline_at,
                  "discovery_total_attempts": work.attempts}
 
         async def maintain():
