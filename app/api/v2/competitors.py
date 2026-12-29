@@ -29,7 +29,9 @@ from app.competitors_v22.models import CompetitorDiscoveryJobState
 from app.competitors_v22.runtime import CompetitorDiscoveryRuntime
 from app.core.config import settings
 from app.local_rank_grid.identity import grid_skip_reason
-from app.integrations.serpapi_quota import SerpApiQuotaUnavailable, prospect_search_requirement, remaining_searches
+from app.integrations.serpapi_quota import (
+    SerpApiQuotaUnavailable, grid_admission, prospect_search_requirement, remaining_searches,
+)
 from app.jobs_v22.errors import (
     DurableJobError,
     IdempotencyConflict,
@@ -93,9 +95,12 @@ async def check_prospect_search_allowance(
     if remaining < prospect_search_requirement(settings, len(body.queries)):
         raise HTTPException(409, detail={"code": "SERPAPI_QUOTA_INSUFFICIENT"})
     headers = {"Cache-Control": "no-store"}
-    if settings.V22_LOCAL_GRID_ENABLED and grid_skip_reason(body) is None:
+    if settings.V22_LOCAL_GRID_ENABLED and body.local_rank_grid and grid_skip_reason(body) is None:
         required = prospect_search_requirement(settings, len(body.queries), len(body.local_rank_grid))
-        headers["X-Local-Rank-Grid"] = "available" if remaining >= required else "insufficient_quota"
+        admission = grid_admission(remaining, first_pass=required)
+        # A city-centered first pass is still available. The worker rechecks
+        # the live balance and cache before spending the optional extra slot.
+        headers["X-Local-Rank-Grid"] = "insufficient_quota" if admission == "insufficient_quota" else "available"
     return Response(status_code=204, headers=headers)
 
 

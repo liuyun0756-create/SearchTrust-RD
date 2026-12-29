@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from decimal import Decimal
 from math import ceil
+from typing import Literal
 
 import httpx
 
@@ -37,6 +38,13 @@ def prospect_search_requirement(settings: Settings, query_count: int, grid_busin
         planned += OPERATION_LIMITS["serpapi_customer_gbp_review_lookup"]
     core = ceil(Decimal(planned) * settings.V22_SERPAPI_QUOTA_BUFFER_MULTIPLIER)
     return core + (GRID_CONFIG.planned_requests(grid_business_count) if settings.V22_LOCAL_GRID_ENABLED else 0)
+
+
+def grid_admission(available: int, *, first_pass: int) -> Literal["insufficient_quota", "points_only", "with_lookup"]:
+    """The optional place lookup must never displace a first attempt at a grid point."""
+    if available < first_pass:
+        return "insufficient_quota"
+    return "with_lookup" if available >= first_pass + 1 else "points_only"
 
 
 async def remaining_searches(settings: Settings, client: httpx.AsyncClient) -> int:

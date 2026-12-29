@@ -90,8 +90,6 @@ def confirmed_ids(url) -> GoogleIds:
 
 
 def grid_skip_reason(request) -> str | None:
-    if not request.local_rank_grid:
-        return "no_business"
     ids = confirmed_ids(request.business_identity.public_gbp_url)
     if ids.conflicting_ids or not ids.tokens():
         return "missing_customer_id"
@@ -108,9 +106,30 @@ class ProviderProfile(StrictModel):
     def from_result(cls, result: dict) -> ProviderProfile:
         return cls(ids=google_ids(result), coordinates=gps(result))
 
+    def bound_to(self, confirmed: GoogleIds) -> ProviderProfile | None:
+        if not confirmed.matches(self.ids):
+            return None
+        # Retain every confirmed ID even if a place response only echoes one.
+        return ProviderProfile(ids=GoogleIds(
+            data_id=confirmed.data_id or self.ids.data_id,
+            place_id=confirmed.place_id or self.ids.place_id,
+            cid=confirmed.cid or self.ids.cid,
+        ), coordinates=self.coordinates)
+
 
 def _profile_key(store, domain: str, token: str) -> str:
     return f"{store.prefix}:local-rank-grid:gbp:v1:{request_digest([domain, token])[7:]}"
+
+
+async def cache_profile(cache, profile: ProviderProfile, *, domain: str | None, ttl_seconds: int) -> None:
+    """Only store ID-verified coordinates; don't replace a usable observation with a blank one."""
+    if not domain or profile.coordinates is None or profile.ids.conflicting_ids:
+        return
+    try:
+        for token in profile.ids.tokens():
+            await cache.redis.set(_profile_key(cache, domain, token), profile.model_dump_json(), ex=ttl_seconds)
+    except Exception:
+        logger.warning("Local grid profile cache unavailable")
 
 
 async def remember_profiles(cache, candidates, *, site_url: str, ttl_seconds: int) -> None:
@@ -125,8 +144,7 @@ async def remember_profiles(cache, candidates, *, site_url: str, ttl_seconds: in
                 continue
             if candidate.website_url and normalize_domain(candidate.website_url) != domain:
                 continue
-            for token in profile.ids.tokens():
-                await cache.redis.set(_profile_key(cache, domain, token), profile.model_dump_json(), ex=ttl_seconds)
+            await cache_profile(cache, profile, domain=domain, ttl_seconds=ttl_seconds)
     except Exception:
         logger.warning("Local grid profile cache unavailable")
 
@@ -140,8 +158,8 @@ async def confirmed_profile(store, business: BusinessIdentity) -> ProviderProfil
             for token in ids.tokens():
                 raw = await store.redis.get(_profile_key(store, domain, token))
                 if raw is not None:
-                    profile = ProviderProfile.model_validate_json(raw)
-                    if ids.matches(profile.ids):
+                    profile = ProviderProfile.model_validate_json(raw).bound_to(ids)
+                    if profile and profile.coordinates:
                         return profile
         except Exception:
             logger.warning("Local grid profile evidence unavailable")

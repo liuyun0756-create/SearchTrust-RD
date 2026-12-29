@@ -18,6 +18,7 @@ from app.report_common.google_business import (
     data_cid,
     extract_data_id,
     extract_google_place_id,
+    google_maps_place_params,
     is_address_only_gbp,
     request_serpapi,
 )
@@ -263,14 +264,10 @@ class LimitedGbpLookup:
         query = parse_qs(urlsplit(gbp_url or "").query)
         explicit_cid = str((query.get("cid") or [""])[0]).strip()
         cid = explicit_cid or data_cid(raw_data_id)
-        params = {"engine": "google_maps", "hl": "en"}
-        if place_id:
-            params.update({"type": "place", "place_id": place_id})
-            return params
-        if cid:
-            params.update({"type": "place", "data_cid": cid})
-            return params
+        if place_id or cid:
+            return google_maps_place_params(place_id=place_id, cid=cid)
 
+        params = {"engine": "google_maps", "hl": "en"}
         domain = (urlsplit(site_url).hostname or "").removeprefix("www.")
         query_parts = [domain]
         if signals.names:

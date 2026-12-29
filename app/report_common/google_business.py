@@ -75,6 +75,16 @@ def data_cid(data_id: str | None) -> str | None:
         return None
 
 
+def google_maps_place_params(*, place_id: str | None, cid: str | None, hl: str = "en") -> dict[str, str]:
+    """One direct place lookup. Never fall back to a text or domain search."""
+    params = {"engine": "google_maps", "hl": hl, "type": "place"}
+    if place_id:
+        return {**params, "place_id": place_id}
+    if cid:
+        return {**params, "data_cid": cid}
+    raise ValueError("a confirmed place ID or CID is required")
+
+
 def is_address_only_gbp(name: str | None, address: str | None, categories: tuple[str, ...] | list[str]) -> bool:
     normalized_name = re.sub(r"\W+", " ", name or "").casefold().strip()
     normalized_address = re.sub(r"\W+", " ", address or "").casefold().strip()

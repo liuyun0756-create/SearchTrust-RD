@@ -172,7 +172,8 @@ class CompetitorDiscoveryService:
         grid = {}
         if settings.V22_LOCAL_GRID_ENABLED:
             if not request.local_rank_grid:
-                grid = {"local_rank_grid_skip_reason": "no_business"}
+                # Legacy clients reject any unknown discovery field, even a skip reason.
+                logger.info("Optional local grid skipped reason=no_business")
             elif self.grid_stage is None:
                 grid = {"local_rank_grid_skip_reason": "unavailable"}
             else:

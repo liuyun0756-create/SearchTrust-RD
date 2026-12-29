@@ -14,9 +14,29 @@ from app.local_rank_grid.identity import Coordinates, GoogleIds
 from app.report_v22.models import StrictModel
 
 
+Failure = Literal[
+    "timeout", "connection", "server_error", "rate_limited", "outcome_unknown",
+    "quota_exhausted", "rejected", "circuit_open", "invalid_response", "unavailable",
+]
+RETRYABLE = frozenset({"timeout", "connection", "server_error", "rate_limited"})
+CenterFallback = Failure | Literal["insufficient_quota", "id_mismatch", "missing_coordinates"]
+
+
 class GridCenter(Coordinates):
     center_source: Literal["business", "city"]
     customer: GoogleIds
+    lookup_attempts: int = Field(default=0, ge=0, le=1)
+    fallback_reason: CenterFallback | None = None
+
+    @model_validator(mode="after")
+    def check_source(self):
+        if (self.center_source == "city") != (self.fallback_reason is not None):
+            raise ValueError("a city center must explain its fallback")
+        if self.fallback_reason:
+            unsent = self.fallback_reason in {"insufficient_quota", "circuit_open", "unavailable"}
+            if self.lookup_attempts != int(not unsent):
+                raise ValueError("center lookup count disagrees with the fallback reason")
+        return self
 
 
 class GridPosition(Coordinates):
@@ -35,13 +55,6 @@ class GridListing(GoogleIds):
     website: str | None
     distance_to_point_km: float | None
     locality: Literal["local", "remote", "unknown"]
-
-
-Failure = Literal[
-    "timeout", "connection", "server_error", "rate_limited", "outcome_unknown",
-    "quota_exhausted", "rejected", "circuit_open", "invalid_response", "unavailable",
-]
-RETRYABLE = frozenset({"timeout", "connection", "server_error", "rate_limited"})
 
 
 class GridPoint(GridPosition):
@@ -106,7 +119,8 @@ class LocalRankGridSnapshot(GridReference):
         if (self.config_version != CONFIG.schema_version
                 or self.distance_check_eligible != (self.center.center_source == "business")
                 or self.completed_at < self.started_at
-                or self.request_count != sum(p.attempts for b in self.businesses for p in b.points)
+                or self.request_count != self.center.lookup_attempts + sum(
+                    p.attempts for b in self.businesses for p in b.points)
                 or request_digest(self.model_dump(mode="json", exclude={"snapshot_checksum"})) != self.snapshot_checksum):
             raise ValueError("invalid local grid snapshot")
         return self

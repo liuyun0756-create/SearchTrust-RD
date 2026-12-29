@@ -176,7 +176,7 @@ def request_for(lines=LINES):
 
 
 class Harness:
-    def __init__(self, behavior=None, *, lines=LINES, allowance=27, concurrency=3, breaker=False):
+    def __init__(self, behavior=None, *, lines=LINES, allowance=27, concurrency=3, breaker=False, detail=None):
         self.redis = fakeredis.aioredis.FakeRedis()
         self.market_store = SharedMarketSnapshotStore(self.redis, prefix="grid-test", ttl_seconds=86400)
         self.checkpoints = JobCheckpoints(self.redis, prefix="grid-test", ttl_seconds=604800)
@@ -185,6 +185,8 @@ class Harness:
         self.request = request_for(lines)
         self.balance_calls = self.active = self.peak = 0
         self.sent = []
+        self.lookups = []
+        self.detail = detail
         self.behavior = behavior
         self.allowance = allowance
         config = Settings(_env_file=None, V22_LOCAL_GRID_ENABLED=True, SERPAPI_KEY=TEST_KEYS[0],
@@ -207,6 +209,12 @@ class Harness:
 
     async def respond(self, http_request):
         params = dict(http_request.url.params)
+        if params.get("type") == "place":
+            assert params.pop("api_key") in TEST_KEYS
+            self.lookups.append(params)
+            if self.detail is not None:
+                return self.detail()
+            return httpx.Response(200, json={"place_results": CUSTOMER})
         assert set(params) == {"q", "engine", "ll", "type", "hl", "gl", "api_key"}
         assert params["ll"].endswith(",13z")
         name = "P" if params["q"] == "plumber" else "H"
@@ -229,7 +237,7 @@ class Harness:
         if profile:
             await remember_profiles(self.market_store, [_normalize_candidate(CUSTOMER)],
                                     site_url=str(self.request.business_identity.site_url), ttl_seconds=86400)
-        self.result = await self.service.discover(discovery_job_id=JOB_ID, request=self.request,
+        self.result = await self.service.discover(discovery_job_id=self.ledger.job_id, request=self.request,
                                                   checkpoints=self.checkpoints, cost_ledger=self.ledger)
         ref = self.result.local_rank_grid_snapshot
         if ref is None:
@@ -246,6 +254,8 @@ async def test_concurrency_one_and_three_have_identical_content_and_replay_is_fr
     assert first is not None and first == second
     assert serial.peak == 1 and parallel.peak == 3
     assert first.request_count == 18 and first.distance_check_eligible
+    assert not serial.lookups and not parallel.lookups
+    assert first.center.lookup_attempts == 0 and first.center.fallback_reason is None
     assert first.center == CENTER and [b.qualified_points for b in first.businesses] == [9, 9]
     assert first.businesses[0].points[0].local_rank == 8
     assert first.businesses[1].points[3].local_rank == 20
@@ -258,13 +268,17 @@ async def test_concurrency_one_and_three_have_identical_content_and_replay_is_fr
 
 
 @pytest.mark.anyio
-async def test_city_fallback_is_not_the_identity_or_a_business_distance_anchor():
-    run = Harness(lines=LINES[:1])
+@pytest.mark.parametrize("lines,allowance", [(LINES[:1], 9), (LINES, 18)])
+async def test_exact_first_pass_preserves_every_point_and_uses_city_without_lookup(lines, allowance):
+    run = Harness(lines=lines, allowance=allowance)
     assert (await run.run(profile=False)).center.center_source == "city"
     snap = await run.run(profile=False)
     assert not snap.distance_check_eligible
     assert snap.center.latitude == run.market.market_snapshot.target_point.latitude
-    assert len(run.sent) == 9
+    assert not run.lookups and snap.center.lookup_attempts == 0
+    assert snap.center.fallback_reason == "insufficient_quota"
+    assert len(run.sent) == snap.request_count == allowance
+    assert all(p.attempts == 1 for b in snap.businesses for p in b.points)
 
 
 @pytest.mark.anyio
@@ -283,15 +297,50 @@ async def test_qualification_is_per_business_and_recognized_bad_points_never_ret
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("lines,allowance,reason", [
-    (None, 0, "no_business"), (LINES, 17, "insufficient_quota"),
+    (LINES, 17, "insufficient_quota"),
     (LINES[:1], 8, "insufficient_quota"), (LINES, RuntimeError("error"), "unavailable"),
 ])
 async def test_optional_admission_never_blocks_core(lines, allowance, reason):
     run = Harness(lines=lines, allowance=allowance)
-    assert await run.run() is None
+    assert await run.run(profile=False) is None
     assert run.result.local_rank_grid_skip_reason == reason and run.result.ready_for_confirmation
-    assert not run.sent and run.balance_calls == int(bool(lines))
+    assert not run.lookups and not run.sent and run.balance_calls == 1
     assert not (await run.ledger.state()).claims
+
+
+@pytest.mark.anyio
+async def test_enabled_without_grid_preserves_legacy_wire_and_logs_only(monkeypatch, caplog):
+    from unittest.mock import AsyncMock
+    from app.api.v2 import competitors
+    from test_v22_competitor_selection import setup_verifier
+
+    caplog.set_level("INFO", logger="app.competitors_v22.discovery_service")
+    balance = AsyncMock(return_value=prospect_search_requirement(settings, 3))
+    monkeypatch.setattr(competitors, "remaining_searches", balance)
+
+    async def capture(enabled):
+        monkeypatch.setattr(settings, "V22_LOCAL_GRID_ENABLED", enabled)
+        verifier, request, result = await setup_verifier()
+        assert "local_rank_grid" not in request.model_fields_set
+        analyzed = analyze_request(request, result.candidates)
+        link = await verifier.verify(discovery_id=JOB_ID, request=analyzed, now=NOW)
+        status = competitors.discovery_state_to_public(await verifier.store.require_state(JOB_ID))
+        allowance = await competitors.check_prospect_search_allowance(request, None, None)
+        assert allowance.status_code == 204 and "X-Local-Rank-Grid" not in allowance.headers
+        assert "local_rank_grid" not in status.model_dump_json() + link.model_dump_json()
+        assert analysis_discovery_input_digest(analyzed) == result.input_digest
+        return (request.model_dump_json().encode(), competitor_discovery_input_digest(request).encode(),
+                result.model_dump_json().encode(), status.model_dump_json().encode(), link.model_dump_json().encode(),
+                allowance.status_code, allowance.raw_headers, allowance.body)
+
+    baseline = await capture(False)
+    assert "no_business" not in caplog.text
+    assert await capture(True) == baseline
+    assert "no_business" in caplog.text
+    run = Harness(lines=None)
+    assert await run.run(profile=False) is None
+    assert not run.lookups and not run.sent and run.balance_calls == 0 and not (await run.ledger.state()).claims
+    assert "local_rank_grid" not in run.result.model_dump_json()
 
 
 @pytest.mark.anyio
@@ -302,7 +351,7 @@ async def test_missing_or_ambiguous_customer_id_uses_no_search_or_balance(url):
     run.request = discovery_request(local_rank_grid=LINES, business_identity=dict(business(), public_gbp_url=url))
     assert await run.run(profile=False) is None
     assert run.result.local_rank_grid_skip_reason == "missing_customer_id" and run.result.ready_for_confirmation
-    assert not run.sent and not run.balance_calls
+    assert not run.lookups and not run.sent and not run.balance_calls
 
 
 @pytest.mark.anyio
@@ -369,7 +418,8 @@ async def test_exhausted_balance_stops_exactly_at_the_boundary(businesses, balan
 
 
 @pytest.mark.anyio
-async def test_grid_and_largest_discovery_fit_the_real_ledger():
+@pytest.mark.parametrize("cached", [False, True])
+async def test_grid_and_largest_discovery_fit_the_real_ledger(cached):
     from app.collectors.serp_market_models import INDUSTRY_QUERY_MAX, SERP_CALLS_PER_QUERY, SERP_PROVIDER_ATTEMPT_LIMIT_PER_CALL
 
     run = Harness(lambda *_: httpx.Response(502, json={}))
@@ -378,8 +428,11 @@ async def test_grid_and_largest_discovery_fit_the_real_ledger():
         await run.ledger.claim("serpapi_market_search", market_terms=INDUSTRY_QUERY_MAX)
     with pytest.raises(CostLimitExceeded):
         await run.ledger.claim("serpapi_market_search", market_terms=INDUSTRY_QUERY_MAX)
-    snapshot = await run.run()
+    snapshot = await run.run(profile=cached)
     assert snapshot.request_count == OPERATION_LIMITS["serpapi_rank_grid"] == 27
+    assert len(run.lookups) == snapshot.center.lookup_attempts == int(not cached)
+    assert len(run.sent) + len(run.lookups) == 27
+    assert all(p.attempts >= 1 for b in snapshot.businesses for p in b.points)
     with pytest.raises(CostLimitExceeded):
         await run.ledger.claim("serpapi_rank_grid")
     state = await run.ledger.state()
@@ -640,21 +693,25 @@ async def test_fr_ca_grid_and_analysis_reuse_pinned_context_without_a_grid_devic
             item.country_code = "CA"
     snapshot = await run.run(profile=False)
     assert snapshot.gl == "ca" and snapshot.hl == "fr" and "device" not in snapshot.model_dump_json()
+    assert run.lookups == [dict(engine="google_maps", type="place", hl="fr", data_cid=CUSTOMER["data_cid"])]
     confirmed = analyze_request(run.request, run.result.candidates)
     confirmed.local_rank_grid = run.request.local_rank_grid
     assert analysis_discovery_input_digest(confirmed, market=run.market.market_snapshot) == snapshot.input_digest
 
 
 @pytest.mark.anyio
-async def test_existing_provider_circuit_stops_all_grid_calls_before_claiming():
+@pytest.mark.parametrize("cached", [True, False])
+async def test_existing_provider_circuit_stops_all_grid_calls_before_claiming(cached):
     run = Harness(breaker=True)
     circuit = run.stage.provider.breaker
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc)
     permit = await circuit.before_call("serpapi", "search:google_maps", now=now)
     await circuit.record_failure(permit, now=now, immediate=True)
-    snapshot = await run.run()
-    assert snapshot.request_count == 0 and not run.sent
+    snapshot = await run.run(profile=cached)
+    assert snapshot.request_count == 0 and not run.sent and not run.lookups
+    assert snapshot.center.lookup_attempts == 0
+    assert snapshot.center.fallback_reason == (None if cached else "circuit_open")
     assert all(p.reason == "circuit_open" for b in snapshot.businesses for p in b.points)
     assert not (await run.ledger.state()).claims and run.result.ready_for_confirmation
 
@@ -686,12 +743,14 @@ def test_explicit_empty_page_and_unrecognizable_response_are_not_losses(data, ex
 
 
 @pytest.mark.anyio
-async def test_overlapping_dispatches_share_one_run_not_six_concurrent_points():
+@pytest.mark.parametrize("cached", [False, True])
+async def test_overlapping_dispatches_share_one_run_not_six_concurrent_points(cached):
     run = Harness()
-    first, second = await asyncio.gather(run.run(), run.run())
+    first, second = await asyncio.gather(run.run(profile=cached), run.run(profile=cached))
     assert first is not None and first == second
     assert run.peak == 3 and run.balance_calls == 1 and len(run.sent) == 18
-    assert len((await run.ledger.state()).claims) == 18
+    assert len(run.lookups) == int(not cached)
+    assert len((await run.ledger.state()).claims) == first.request_count == 18 + int(not cached)
 
 
 @pytest.mark.anyio

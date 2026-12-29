@@ -14,6 +14,7 @@ from pydantic import AwareDatetime
 from app.jobs_v22.checkpoints import JobCheckpoints
 from app.jobs_v22.cost_ledger import JobCostLedger
 from app.jobs_v22.digest import canonical_json_bytes, request_digest
+from app.local_rank_grid.center import lookup_claim_id
 from app.local_rank_grid.config import CONFIG, Country
 from app.local_rank_grid.contracts import GridBusiness
 from app.local_rank_grid.models import (
@@ -72,6 +73,9 @@ class GridCollector:
     async def restore(self) -> int:
         state = await self.ledger.state()
         claims = {c.claim_id: c for c in state.claims if c.operation == "serpapi_rank_grid"}
+        lookup = claims.pop(lookup_claim_id(self.job_id, self.plan.input_digest), None)
+        if self.plan.center.lookup_attempts != int(lookup is not None):
+            raise ValueError("grid center and ledger disagree")
         hits = 0
         for item in self.work:
             for attempt in range(CONFIG.max_attempts, 0, -1):
@@ -92,7 +96,7 @@ class GridCollector:
             await self.ledger.record_checkpoint_hit(count=hits)
         if sum(item.result.attempts for item in self.work if item.result) != len(claims):
             raise ValueError("grid ledger and checkpoints disagree")
-        return len(claims)
+        return len(claims) + self.plan.center.lookup_attempts
 
     async def _send(self, item: _Work, attempt: int):
         claim_id = self._id(item, attempt)
@@ -161,7 +165,7 @@ class GridCollector:
             input_digest=self.plan.input_digest, hl=self.plan.hl, gl=self.plan.gl,
             center=self.plan.center, distance_check_eligible=self.plan.center.center_source == "business",
             started_at=self.plan.started_at, completed_at=self.clock(), businesses=results,
-            request_count=sum(p.attempts for result in results for p in result.points),
+            request_count=self.plan.center.lookup_attempts + sum(p.attempts for b in results for p in b.points),
         )
         snapshot = LocalRankGridSnapshot.model_construct(**body)
         return LocalRankGridSnapshot(**body, snapshot_checksum=request_digest(snapshot.model_dump(mode="json")))

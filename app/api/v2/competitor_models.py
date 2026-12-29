@@ -87,7 +87,7 @@ class CompetitorDiscoveryResult(StrictModel):
 
     local_rank_grid_snapshot: GridReference | None = None
     local_rank_grid_skip_reason: Literal[
-        "no_business", "missing_customer_id", "insufficient_quota", "unsupported_country", "unavailable"
+        "missing_customer_id", "insufficient_quota", "unsupported_country", "unavailable"
     ] | None = None
 
     @model_serializer(mode="wrap")

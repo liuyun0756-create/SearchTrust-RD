@@ -67,6 +67,10 @@ async def test_first_prospect_uses_immutable_preflight_pin_through_store(monkeyp
             grid.request = grid.request.model_copy(update={"business_identity": req.business_identity,
                 "primary_service": req.primary_service, "queries": req.queries, "target_market": req.target_market})
             snapshot = await grid.run(profile=False)
+            # The SQL case confirms CID 12345, not the Patriot fixture. Archive the
+            # charged mismatch and city fallback without changing the public report.
+            assert snapshot.center.lookup_attempts == 1 and snapshot.request_count == 10
+            assert snapshot.center.fallback_reason == "id_mismatch" and not snapshot.distance_check_eligible
             assert snapshot.input_digest == analysis_discovery_input_digest(req)
             found.local_rank_grid_snapshot = snapshot.reference()
             args["collected"].discovery.local_rank_grid_snapshot = snapshot.reference()
