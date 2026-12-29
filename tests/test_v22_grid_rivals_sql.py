@@ -99,6 +99,7 @@ async def saved_grid_intake(db, flow, run, *, comparison=False, snapshots=()):
     db.command(dict(op="grid_change"))  # unchanged #47 SQL on top of the complete frontend migrations
     if comparison:
         db.command(dict(op="comparison_change"))
+        db.command(dict(op="actions_change"))
     token = uuid4()
     if flow == "first_service":
         refs = seed_private_sources(db, str(owner), case, snapshots)
