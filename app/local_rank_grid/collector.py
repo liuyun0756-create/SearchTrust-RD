@@ -85,6 +85,13 @@ class GridCollector:
                     point = GridPoint.model_validate_json(canonical_json_bytes(saved))
                     if point.direction != item.position.direction or point.attempts != attempt:
                         raise ValueError("invalid grid checkpoint")
+                    # A checkpoint from a v1 worker has already used its allowance.
+                    # Reuse it without inventing hours, an address or another lookup.
+                    for listing in point.listings:
+                        if listing.address_state is None:
+                            listing.categories = [listing.category] if listing.category and len(listing.category) <= 240 else []
+                            listing.operating_hours = None
+                            listing.address_state = "not_shown"
                     item.result = point
                     hits += 1
                     break
@@ -160,7 +167,7 @@ class GridCollector:
             results.append(GridBusinessResult(**business.model_dump(), points=points, qualified_points=count,
                                               can_conclude=count >= CONFIG.min_qualified))
         body = dict(
-            schema_version="local_rank_grid_snapshot_v1", config_version=CONFIG.schema_version,
+            schema_version="local_rank_grid_snapshot_v2", config_version=CONFIG.schema_version,
             snapshot_id=uuid5(self.job_id, self.plan.input_digest), case_id=self.plan.case_id,
             input_digest=self.plan.input_digest, hl=self.plan.hl, gl=self.plan.gl,
             center=self.plan.center, distance_check_eligible=self.plan.center.center_source == "business",
