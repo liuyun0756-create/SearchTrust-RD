@@ -189,6 +189,7 @@ class Settings(BaseSettings):
     ] = 2_000_000
 
     # ── v2.2 competitor discovery and public collection ────────────────────
+    V22_LOCAL_GRID_ENABLED: bool = False
     V22_COMPETITOR_DISCOVERY_ENABLED: bool = False
     V22_COMPETITOR_MARKET_TTL_SECONDS: Annotated[int, Field(ge=60, le=86_400)] = 86_400
     V22_COMPETITOR_STATE_TTL_SECONDS: Annotated[int, Field(ge=3600, le=604_800)] = 604_800

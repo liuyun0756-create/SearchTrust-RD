@@ -10,6 +10,7 @@ from pydantic import model_serializer, AwareDatetime, Field, HttpUrl, model_vali
 from app.report_v22.contract_version import ContractVersion
 from app.competitors_v22.limits import COMPETITOR_MAX_COUNT, COMPETITOR_MIN_COUNT
 from app.jobs_v22.verified_models import VerifiedTaskRequest
+from app.local_rank_grid.contracts import GridRequest
 from app.report_v22.models import (
     BusinessIdentity,
     CompetitorId,
@@ -242,7 +243,7 @@ class GenerationLimits(StrictModel):
     max_review_samples_each: int = Field(default=30, ge=0, le=30)
 
 
-class AnalyzeRequest(StrictModel):
+class AnalyzeRequest(GridRequest):
     case_id: UUID
     report_type: ReportType
     business_identity: BusinessIdentity

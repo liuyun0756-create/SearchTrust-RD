@@ -180,6 +180,7 @@ class ProspectV22Executor:
             or result.candidate_digest != link.candidate_digest
             or result.market_snapshot_id != link.market_snapshot_id
             or result.market_snapshot_checksum != link.market_snapshot_checksum
+            or result.local_rank_grid_snapshot != link.local_rank_grid_snapshot
         ):
             raise DeterministicJobError(
                 "V22_COMPETITOR_DISCOVERY_INVALID",

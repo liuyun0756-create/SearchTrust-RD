@@ -6,10 +6,11 @@ from pydantic import Field, model_validator
 
 from app.api.v2.models import ConfirmedCompetitor, GenerationLimits
 from app.competitors_v22.selection import AnalysisDiscoveryLink
+from app.local_rank_grid.contracts import GridRequest
 from app.report_v22.models import BusinessIdentity, StrictModel, TargetMarket
 
 
-class FirstServiceCollectionRequest(StrictModel):
+class FirstServiceCollectionRequest(GridRequest):
     case_id: UUID
     business_identity: BusinessIdentity
     primary_service: str = Field(min_length=1, max_length=200)

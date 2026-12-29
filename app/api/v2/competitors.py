@@ -28,6 +28,7 @@ from app.api.v2.runtime import SSE_HEARTBEAT, stream_job_states
 from app.competitors_v22.models import CompetitorDiscoveryJobState
 from app.competitors_v22.runtime import CompetitorDiscoveryRuntime
 from app.core.config import settings
+from app.local_rank_grid.identity import grid_skip_reason
 from app.integrations.serpapi_quota import SerpApiQuotaUnavailable, prospect_search_requirement, remaining_searches
 from app.jobs_v22.errors import (
     DurableJobError,
@@ -91,7 +92,11 @@ async def check_prospect_search_allowance(
         raise HTTPException(503, detail={"code": "SERPAPI_QUOTA_UNAVAILABLE"}) from None
     if remaining < prospect_search_requirement(settings, len(body.queries)):
         raise HTTPException(409, detail={"code": "SERPAPI_QUOTA_INSUFFICIENT"})
-    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    headers = {"Cache-Control": "no-store"}
+    if settings.V22_LOCAL_GRID_ENABLED and grid_skip_reason(body) is None:
+        required = prospect_search_requirement(settings, len(body.queries), len(body.local_rank_grid))
+        headers["X-Local-Rank-Grid"] = "available" if remaining >= required else "insufficient_quota"
+    return Response(status_code=204, headers=headers)
 
 
 @router.post(

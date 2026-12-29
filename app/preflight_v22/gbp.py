@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Literal
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 
+from app.core.config import settings
+from app.local_rank_grid.identity import ProviderProfile
 from app.report_common.google_business import (
     configured_keys,
     data_cid,
@@ -43,6 +45,7 @@ class GbpCandidate:
     operating_model: OperatingModel | None
     categories: tuple[str, ...]
     provider_data_id: str | None = None
+    provider_profile: ProviderProfile | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -213,6 +216,7 @@ def _normalize_candidate(result: dict[str, Any]) -> GbpCandidate | None:
         business_name=name,
         website_url=website,
         public_gbp_url=_public_gbp_url(result),
+        provider_profile=ProviderProfile.from_result(result) if settings.V22_LOCAL_GRID_ENABLED else None,
         provider_data_id=str(result.get("data_id") or "").strip() or None,
         phone=phone,
         address=address,

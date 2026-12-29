@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, RootModel, model_validator
 
+from app.local_rank_grid.config import CONFIG as GRID_CONFIG
 from app.report_v22.models import StrictModel
 
 
@@ -25,6 +26,7 @@ CostProvider = Literal[
 CostOperation = Literal[
     "serpapi_location",
     "serpapi_market_search",
+    "serpapi_rank_grid",
     "serpapi_public_profile",
     "serpapi_customer_public_gbp",
     "serpapi_customer_gbp_reviews",
@@ -67,6 +69,7 @@ PROVIDERS: tuple[CostProvider, ...] = (
 OPERATION_PROVIDER: dict[CostOperation, CostProvider] = {
     "serpapi_location": "serpapi",
     "serpapi_market_search": "serpapi",
+    "serpapi_rank_grid": "serpapi",
     "serpapi_public_profile": "serpapi",
     "serpapi_customer_public_gbp": "serpapi",
     "serpapi_customer_gbp_reviews": "serpapi",
@@ -86,6 +89,7 @@ OPERATION_PROVIDER: dict[CostOperation, CostProvider] = {
 OPERATION_LIMITS: dict[CostOperation, int] = {
     "serpapi_location": 1,
     "serpapi_market_search": 30,
+    "serpapi_rank_grid": GRID_CONFIG.max_requests,
     "serpapi_public_profile": 15,
     "serpapi_customer_public_gbp": 3,
     "serpapi_customer_gbp_reviews": 4,

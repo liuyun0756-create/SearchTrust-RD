@@ -12,6 +12,7 @@ from app.collectors.serp_market_models import SERP_CALLS_PER_QUERY
 from app.core.config import Settings
 from app.integrations.serpapi import configured_serpapi_keys, install_serpapi_log_safety
 from app.jobs_v22.cost_models import OPERATION_LIMITS
+from app.local_rank_grid.config import CONFIG as GRID_CONFIG
 
 
 ACCOUNT_URL = "https://serpapi.com/account.json"
@@ -22,7 +23,7 @@ class SerpApiQuotaUnavailable(RuntimeError):
     pass
 
 
-def prospect_search_requirement(settings: Settings, query_count: int) -> int:
+def prospect_search_requirement(settings: Settings, query_count: int, grid_business_count: int = 0) -> int:
     # Reserve three preflight lookups, one request per Maps/Search keyword
     # pair, and the established caps for public-profile and review lookups.
     planned = (
@@ -34,7 +35,8 @@ def prospect_search_requirement(settings: Settings, query_count: int) -> int:
     if settings.V22_CUSTOMER_GBP_REVIEWS_ENABLED:
         planned += OPERATION_LIMITS["serpapi_customer_gbp_reviews"]
         planned += OPERATION_LIMITS["serpapi_customer_gbp_review_lookup"]
-    return ceil(Decimal(planned) * settings.V22_SERPAPI_QUOTA_BUFFER_MULTIPLIER)
+    core = ceil(Decimal(planned) * settings.V22_SERPAPI_QUOTA_BUFFER_MULTIPLIER)
+    return core + (GRID_CONFIG.planned_requests(grid_business_count) if settings.V22_LOCAL_GRID_ENABLED else 0)
 
 
 async def remaining_searches(settings: Settings, client: httpx.AsyncClient) -> int:

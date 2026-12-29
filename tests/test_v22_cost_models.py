@@ -37,6 +37,7 @@ def test_approved_operation_limits_are_fixed() -> None:
     assert OPERATION_LIMITS == {
         "serpapi_location": 1,
         "serpapi_market_search": 30,
+        "serpapi_rank_grid": 27,
         "serpapi_public_profile": 15,
         "serpapi_customer_public_gbp": 3,
         "serpapi_customer_gbp_reviews": 4,
